@@ -121,7 +121,7 @@ A browser extension that scrapes Twitter/X profiles and tweet threads, exporting
 | Option | Description | Default |
 |--------|-------------|---------|
 | **Auto-harvest via MediaHarvest** | Auto-clicks MediaHarvest buttons | ❌ Off |
-| **Generate voice download list** | Exports yt-dlp batch file | ✅ On |
+| **Generate media helper files** | Exports voice URL list, avatars TSV, and a combined `_download_media.cmd` helper script | ✅ On |
 | **yt-dlp cookies browser** | Browser for authentication (firefox/chrome) | firefox |
 
 ### Resume Management

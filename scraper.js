@@ -656,7 +656,7 @@
     const HARVEST_PUMP_MS = 500;
     const HARVEST_MIN_INTERVAL_MS = 900; // throttle clicks to avoid hammering UI
 
-    // Voice download export (yt-dlp batch)
+    // Media helper exports (avatars TSV, voice URL list, download_media.cmd)
     const DEFAULT_EXPORT_VOICE_YTDLP = true;
     let exportVoiceYtDlp = DEFAULT_EXPORT_VOICE_YTDLP;
     const DEFAULT_YTDLP_COOKIES_BROWSER = 'firefox';
@@ -2443,12 +2443,12 @@
                     // ignore aggregation errors; scraping result is still saved via markdown
                 }
             } else {
-                // Standalone status page: export avatars + voice media helpers immediately.
+                // Standalone status page: export media helper files immediately (if enabled).
                 if (exportVoiceYtDlp) {
                     try { exportVoiceTweetUrlListFile(scrapedData, exportKey); } catch { /* ignore */ }
+                    try { exportAvatarDownloadFiles(scrapedData, exportKey); } catch { /* ignore */ }
+                    try { exportCombinedDownloadMediaRunner(exportKey); } catch { /* ignore */ }
                 }
-                try { exportAvatarDownloadFiles(scrapedData, exportKey); } catch { /* ignore */ }
-                try { exportCombinedDownloadMediaRunner(exportKey); } catch { /* ignore */ }
             }
 
             if (highlightScrapedEnabled) {
@@ -2571,17 +2571,13 @@
         console.log(`Processed ${rootTweetData.length} root tweet sections with conversation-aware sorting.`);
         generateMarkdown(finalSequence, `${exportKey}_with_replies.md`);
 
-        // Export yt-dlp batch files for voice posts (tweet URL is the best input).
-        // NOTE: A userscript cannot execute yt-dlp locally, so we export a URL list + a combined downloader script.
+        // Export media helper files (voice URL list, avatars TSV, combined .cmd) if enabled.
+        // NOTE: A userscript/extension cannot execute yt-dlp locally, so we export helper files only.
         if (exportVoiceYtDlp) {
             try { exportVoiceTweetUrlListFile(scrapedData, exportKey); } catch { /* ignore */ }
+            try { exportAvatarDownloadFiles(scrapedData, exportKey); } catch { /* ignore */ }
+            try { exportCombinedDownloadMediaRunner(exportKey); } catch { /* ignore */ }
         }
-
-        // Export avatar download lists so markdown can link avatars locally.
-        try { exportAvatarDownloadFiles(scrapedData, exportKey); } catch { /* ignore */ }
-
-        // Single combined downloader for avatars + voice (replaces separate *_download.cmd/ps1 files).
-        try { exportCombinedDownloadMediaRunner(exportKey); } catch { /* ignore */ }
 
         // Restore zoom after we're done (especially helpful if you keep browsing after download).
         resetPageZoomTo100();

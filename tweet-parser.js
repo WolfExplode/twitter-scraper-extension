@@ -429,8 +429,45 @@ function extractQuoteTweetFromTweetElement(tweetEl) {
     // X only displays a single quoted tweet per post today; we take the first card.
     const card = cards[0];
 
+    // Best-effort: determine the quoted tweet's status URL.
+    // Some quote-card layouts are fully clickable but do NOT include a direct <a href="/.../status/..."> link
+    // in the immediate subtree we treat as the "card". When that happens, `tweetId` would be empty, and we
+    // can't associate network-captured video filenames (keyed by rest_id) to this quoted tweet.
+    //
+    // Strategy:
+    // 1) Direct status anchor inside card (common).
+    // 2) Status anchor that wraps the quote card's own <time> element (common even when other anchors are absent).
+    // 3) Search a nearby wrapper (aria-labelledby container) for a status+time anchor and use that.
+    // 4) Fallback to Immersive Translate attribute (if present).
     const tweetLinkElement = card.querySelector('a[href*="/status/"]');
     let tweetId = normalizeStatusUrl(tweetLinkElement?.href || '');
+
+    // 2) If we have a time element, prefer the status link that directly wraps it.
+    let timeElement = (typeof pickBestTweetTimeElement === 'function')
+        ? pickBestTweetTimeElement(card)
+        : card.querySelector('time');
+    if (!tweetId && timeElement?.closest) {
+        const timeAnchor = timeElement.closest('a[href*="/status/"]');
+        tweetId = normalizeStatusUrl(timeAnchor?.href || '');
+    }
+
+    // 3) Some layouts place the time link in a wrapper adjacent to the clickable card subtree.
+    if (!tweetId) {
+        const wrapper =
+            card.closest?.('div[aria-labelledby]') ||
+            card.closest?.('article[data-testid="tweet"]') ||
+            card.parentElement;
+        if (wrapper && wrapper.querySelector) {
+            // Prefer a status anchor that wraps a calendar ISO time (not durations like PT0H..).
+            const wrapperTime =
+                wrapper.querySelector('a[href*="/status/"] time[datetime^="20"]') ||
+                wrapper.querySelector('a[href*="/status/"] time[datetime]');
+            const wrapperAnchor = wrapperTime?.closest?.('a[href*="/status/"]') || wrapper.querySelector('a[href*="/status/"]');
+            tweetId = normalizeStatusUrl(wrapperAnchor?.href || '');
+            // Keep `timeElement` in sync if we found a better time candidate in the wrapper.
+            if (!timeElement && wrapperTime) timeElement = wrapperTime;
+        }
+    }
 
     // Fallback: some media+quote layouts render the quoted tweet as a card with no direct
     // <a href="/status/..."> link inside it. When Immersive Translate is active, a
@@ -451,9 +488,12 @@ function extractQuoteTweetFromTweetElement(tweetEl) {
     }
 
     const tweetTextElement = card.querySelector('[data-testid="tweetText"]');
-    const timeElement = (typeof pickBestTweetTimeElement === 'function')
-        ? pickBestTweetTimeElement(card)
-        : card.querySelector('time');
+    // `timeElement` may already be discovered via wrapper fallbacks above.
+    if (!timeElement) {
+        timeElement = (typeof pickBestTweetTimeElement === 'function')
+            ? pickBestTweetTimeElement(card)
+            : card.querySelector('time');
+    }
 
     // Extract display name + handle from the compact quote card layout.
     let authorName = '';

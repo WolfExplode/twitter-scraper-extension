@@ -39,13 +39,40 @@ loadVoiceExportSettings();
 loadHighlightScrapedSetting();
 
 const uiContainer = document.createElement('div');
-uiContainer.style.cssText = 'position:fixed;top:10px;left:10px;z-index:9999;padding:8px;background:rgba(255, 255, 255, 0.9);border:1px solid #ccc;border-radius:6px;box-shadow:0 2px 5px rgba(0,0,0,0.2);display:flex;flex-direction:column;gap:5px;';
+uiContainer.style.cssText =
+    'position:fixed;top:10px;left:10px;z-index:9999;padding:8px 10px;background:rgba(255, 255, 255, 0.94);' +
+    'border:1px solid #d4d4d8;border-radius:8px;box-shadow:0 2px 6px rgba(15,23,42,0.25);' +
+    'display:flex;flex-direction:column;gap:6px;max-width:360px;font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;';
 
 const statusLine = document.createElement('div');
 statusLine.id = 'wxp-scraper-status';
-statusLine.style.cssText = 'font:12px/1.3 system-ui, -apple-system, Segoe UI, Roboto, Arial;max-width:320px;color:#111;';
+statusLine.style.cssText = 'font:12px/1.3 system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;margin-bottom:2px;';
 statusLine.textContent = formatStartTweetStatus();
 uiContainer.appendChild(statusLine);
+
+// Lightweight grouping to make the control panel easier to understand.
+function createSection(titleText) {
+    const section = document.createElement('div');
+    section.style.cssText = 'border-top:1px solid #e5e7eb;padding-top:4px;margin-top:2px;display:flex;flex-direction:column;gap:4px;';
+
+    if (titleText) {
+        const title = document.createElement('div');
+        title.textContent = titleText;
+        title.style.cssText = 'font-weight:600;color:#111;margin-bottom:1px;';
+        section.appendChild(title);
+    }
+    uiContainer.appendChild(section);
+    return section;
+}
+
+const runSection = createSection('Scrape run & auto-stop');
+const resumeSection = createSection('Resume & IDs');
+const navigationSection = createSection('Find / navigate to tweet');
+const scrollSection = createSection('Scrolling & search limits');
+const translationSection = createSection('Translation');
+const mediaSection = createSection('Media helpers & external tools');
+
+// --- Run behaviour toggles ---
 
 const autoStopRow = document.createElement('label');
 autoStopRow.style.cssText = 'display:flex;align-items:center;gap:6px;font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;user-select:none;';
@@ -55,7 +82,7 @@ autoStopCb.checked = autoStopEnabled;
 autoStopCb.onchange = () => { autoStopEnabled = autoStopCb.checked; };
 autoStopRow.appendChild(autoStopCb);
 autoStopRow.appendChild(document.createTextNode('Auto-stop when no new tweets'));
-uiContainer.appendChild(autoStopRow);
+runSection.appendChild(autoStopRow);
 
 const autoDlRow = document.createElement('label');
 autoDlRow.style.cssText = 'display:flex;align-items:center;gap:6px;font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;user-select:none;';
@@ -65,7 +92,7 @@ autoDlCb.checked = autoDownloadOnAutoStop;
 autoDlCb.onchange = () => { autoDownloadOnAutoStop = autoDlCb.checked; };
 autoDlRow.appendChild(autoDlCb);
 autoDlRow.appendChild(document.createTextNode('Auto-download on auto-stop'));
-uiContainer.appendChild(autoDlRow);
+runSection.appendChild(autoDlRow);
 
 // --- Resume support: remember + import/export scraped tweet IDs ---
 const rememberRow = document.createElement('label');
@@ -93,7 +120,7 @@ rememberCb.onchange = () => {
 rememberRow.appendChild(rememberCb);
 rememberRow.appendChild(document.createTextNode('Remember scraped IDs (skip on future runs)'));
 rememberRow.appendChild(rememberCount);
-uiContainer.appendChild(rememberRow);
+resumeSection.appendChild(rememberRow);
 
 const rememberButtonsRow = document.createElement('div');
 rememberButtonsRow.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
@@ -166,7 +193,7 @@ rememberButtonsRow.appendChild(importIdsBtn);
 rememberButtonsRow.appendChild(clearIdsBtn);
 rememberButtonsRow.appendChild(clearPageIdsBtn);
 rememberButtonsRow.appendChild(importInput);
-uiContainer.appendChild(rememberButtonsRow);
+resumeSection.appendChild(rememberButtonsRow);
 
 const highlightScrapedRow = document.createElement('label');
 highlightScrapedRow.style.cssText = 'display:flex;align-items:center;gap:6px;font:12px system-ui;color:#111;user-select:none;';
@@ -187,7 +214,7 @@ highlightScrapedCb.onchange = () => {
 };
 highlightScrapedRow.appendChild(highlightScrapedCb);
 highlightScrapedRow.appendChild(document.createTextNode('Highlight scraped tweets'));
-uiContainer.appendChild(highlightScrapedRow);
+resumeSection.appendChild(highlightScrapedRow);
 
 const autoHarvestRow = document.createElement('label');
 autoHarvestRow.style.cssText = 'display:flex;align-items:center;gap:6px;font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;user-select:none;';
@@ -202,7 +229,7 @@ autoHarvestCb.onchange = () => {
 };
 autoHarvestRow.appendChild(autoHarvestCb);
 autoHarvestRow.appendChild(document.createTextNode('Auto-harvest via MediaHarvest extension'));
-uiContainer.appendChild(autoHarvestRow);
+mediaSection.appendChild(autoHarvestRow);
 
 const exportVoiceRow = document.createElement('label');
 exportVoiceRow.style.cssText = 'display:flex;align-items:center;gap:6px;font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;user-select:none;';
@@ -214,8 +241,8 @@ exportVoiceCb.onchange = () => {
     saveVoiceExportSettings();
 };
 exportVoiceRow.appendChild(exportVoiceCb);
-exportVoiceRow.appendChild(document.createTextNode('generate a list of media that requires manual download'));
-uiContainer.appendChild(exportVoiceRow);
+exportVoiceRow.appendChild(document.createTextNode('Generate media helper files (avatars, voice list, .cmd)'));
+mediaSection.appendChild(exportVoiceRow);
 
 const cookiesRow = document.createElement('label');
 cookiesRow.style.cssText = 'display:flex;align-items:center;gap:6px;font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;user-select:none;';
@@ -231,7 +258,7 @@ cookiesInput.onchange = () => {
     saveVoiceExportSettings();
 };
 cookiesRow.appendChild(cookiesInput);
-uiContainer.appendChild(cookiesRow);
+mediaSection.appendChild(cookiesRow);
 
 const translateWaitRow = document.createElement('label');
 translateWaitRow.style.cssText = 'display:flex;align-items:center;gap:6px;font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;user-select:none;';
@@ -244,7 +271,7 @@ translateWaitCb.onchange = () => {
 };
 translateWaitRow.appendChild(translateWaitCb);
 translateWaitRow.appendChild(document.createTextNode('Wait for Immersive Translate'));
-uiContainer.appendChild(translateWaitRow);
+translationSection.appendChild(translateWaitRow);
 
 const translateWaitMsRow = document.createElement('label');
 translateWaitMsRow.style.cssText = 'display:flex;align-items:center;gap:6px;font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;user-select:none;';
@@ -262,7 +289,7 @@ translateWaitMsInput.onchange = () => {
     saveTranslationSettings();
 };
 translateWaitMsRow.appendChild(translateWaitMsInput);
-uiContainer.appendChild(translateWaitMsRow);
+translationSection.appendChild(translateWaitMsRow);
 
 const scrollStepRow = document.createElement('label');
 scrollStepRow.style.cssText = 'display:flex;align-items:center;gap:6px;font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;user-select:none;';
@@ -280,7 +307,7 @@ scrollStepInput.onchange = () => {
     saveScrollStepSetting();
 };
 scrollStepRow.appendChild(scrollStepInput);
-uiContainer.appendChild(scrollStepRow);
+scrollSection.appendChild(scrollStepRow);
 
 const searchRunLimitRow = document.createElement('label');
 searchRunLimitRow.style.cssText = 'display:flex;align-items:center;gap:6px;font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;user-select:none;';
@@ -302,7 +329,7 @@ searchRunLimitInput.onchange = () => {
     saveSearchRunSettings();
 };
 searchRunLimitRow.appendChild(searchRunLimitInput);
-uiContainer.appendChild(searchRunLimitRow);
+scrollSection.appendChild(searchRunLimitRow);
 
 // --- Search date range controls (since:/until:) ---
 try {
@@ -365,7 +392,7 @@ try {
         rangeRow.appendChild(rightBtn);
         rangeRow.appendChild(rangeText);
 
-        uiContainer.appendChild(rangeRow);
+        scrollSection.appendChild(rangeRow);
         refreshRangeText();
     }
 } catch {
@@ -373,7 +400,7 @@ try {
 }
 
 const pickStartButton = document.createElement('button');
-pickStartButton.textContent = 'Pick start tweet';
+pickStartButton.textContent = 'Pick start tweet (resume from here)';
 pickStartButton.style.cssText = 'padding:8px;background:#6b7280;color:white;border:none;border-radius:4px;cursor:pointer;';
 pickStartButton.onclick = () => {
     // Avoid fighting scroll/hover while in picker mode.
@@ -384,22 +411,22 @@ pickStartButton.onclick = () => {
     }
     startPickingMode();
 };
-uiContainer.appendChild(pickStartButton);
+resumeSection.appendChild(pickStartButton);
 
 const clearStartButton = document.createElement('button');
-clearStartButton.textContent = 'Clear start tweet';
+clearStartButton.textContent = 'Clear start tweet checkpoint';
 clearStartButton.style.cssText = 'padding:8px;background:#9ca3af;color:white;border:none;border-radius:4px;cursor:pointer;';
 clearStartButton.onclick = () => {
     stopPickingMode();
     clearStartTweetSelection();
 };
-uiContainer.appendChild(clearStartButton);
+resumeSection.appendChild(clearStartButton);
 
 // --- QoL: Auto-scroll until a specific text is rendered in a tweet ---
 const autoScrollLabel = document.createElement('div');
-autoScrollLabel.style.cssText = 'font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;margin-top:4px;';
-autoScrollLabel.textContent = 'Auto-scroll to text (stops when found):';
-uiContainer.appendChild(autoScrollLabel);
+autoScrollLabel.style.cssText = 'font:12px system-ui, -apple-system, Segoe UI, Roboto, Arial;color:#111;margin-top:2px;';
+autoScrollLabel.textContent = 'Auto-scroll to tweet containing this text (stops when found):';
+navigationSection.appendChild(autoScrollLabel);
 
 const autoScrollRow = document.createElement('div');
 autoScrollRow.style.cssText = 'display:flex;align-items:center;gap:6px;';
@@ -424,17 +451,23 @@ autoScrollInput.addEventListener('keydown', (e) => {
 
 autoScrollRow.appendChild(autoScrollInput);
 autoScrollRow.appendChild(autoScrollBtn);
-uiContainer.appendChild(autoScrollRow);
+navigationSection.appendChild(autoScrollRow);
 
 const autoScrollStatus = document.createElement('div');
 autoScrollStatus.id = 'wxp-autoscroll-status';
 autoScrollStatus.style.cssText = 'font:12px/1.3 system-ui, -apple-system, Segoe UI, Roboto, Arial;max-width:320px;color:#111;';
 autoScrollStatus.textContent = 'Auto-scroll: idle.';
-uiContainer.appendChild(autoScrollStatus);
+navigationSection.appendChild(autoScrollStatus);
+
+// --- Primary run controls ---
+
+const runButtonsRow = document.createElement('div');
+runButtonsRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:2px;';
+runSection.appendChild(runButtonsRow);
 
 const startButton = document.createElement('button');
-startButton.style.cssText = 'padding:8px;background:#1da1f2;color:white;border:none;border-radius:4px;cursor:pointer;';
-uiContainer.appendChild(startButton);
+startButton.style.cssText = 'padding:8px 10px;background:#1d9bf0;color:white;border:none;border-radius:4px;cursor:pointer;';
+runButtonsRow.appendChild(startButton);
 
 function refreshStartButtonLabelAndBehavior() {
     // Default baseline: simple "Start Scraping" behaviour.
@@ -520,14 +553,14 @@ function refreshStartButtonLabelAndBehavior() {
 refreshStartButtonLabelAndBehavior();
 
 const stopButton = document.createElement('button');
-stopButton.textContent = 'Stop and Download';
-stopButton.style.cssText = 'padding:8px;background:#e0245e;color:white;border:none;border-radius:4px;cursor:pointer;';
+stopButton.textContent = 'Stop and download now';
+stopButton.style.cssText = 'padding:8px 10px;background:#e0245e;color:white;border:none;border-radius:4px;cursor:pointer;';
 stopButton.onclick = () => stopAndDownload({ cancelAll: true });
-uiContainer.appendChild(stopButton);
+runButtonsRow.appendChild(stopButton);
 
 const cancelSearchRunButton = document.createElement('button');
 cancelSearchRunButton.textContent = 'Cancel search run';
-cancelSearchRunButton.style.cssText = 'padding:8px;background:#b91c1c;color:white;border:none;border-radius:4px;cursor:pointer;';
+cancelSearchRunButton.style.cssText = 'padding:8px 10px;background:#b91c1c;color:white;border:none;border-radius:4px;cursor:pointer;';
 cancelSearchRunButton.onclick = () => {
     try {
         if (typeof cancelSearchRun === 'function') {
@@ -539,13 +572,19 @@ cancelSearchRunButton.onclick = () => {
         setUiStatus('Failed to cancel search run.');
     }
 };
-uiContainer.appendChild(cancelSearchRunButton);
+runButtonsRow.appendChild(cancelSearchRunButton);
 
 const exportSearchMediaBtn = document.createElement('button');
-exportSearchMediaBtn.textContent = 'Download search media lists';
-exportSearchMediaBtn.style.cssText = 'padding:8px;background:#0f766e;color:white;border:none;border-radius:4px;cursor:pointer;';
+exportSearchMediaBtn.textContent = 'Download search media helper files';
+exportSearchMediaBtn.style.cssText =
+    'padding:8px 10px;background:#0f766e;color:white;border:none;border-radius:4px;cursor:pointer;';
 exportSearchMediaBtn.onclick = () => {
     try {
+        if (typeof exportVoiceYtDlp === 'boolean' && !exportVoiceYtDlp) {
+            setUiStatus('Media helper export is disabled (toggle it on under “Media helpers & external tools”).');
+            return;
+        }
+
         const agg = typeof loadSearchAggregate === 'function' ? loadSearchAggregate() : null;
         if (!agg || !Array.isArray(agg.tweets) || agg.tweets.length === 0) {
             setUiStatus('No aggregated search media to export yet.');
@@ -559,19 +598,19 @@ exportSearchMediaBtn.onclick = () => {
         if (typeof exportVoiceTweetUrlListFile === 'function' && typeof exportVoiceYtDlp !== 'undefined' && exportVoiceYtDlp) {
             try { exportVoiceTweetUrlListFile(agg.tweets, account); } catch { /* ignore */ }
         }
-        if (typeof exportAvatarDownloadFiles === 'function') {
+        if (typeof exportAvatarDownloadFiles === 'function' && typeof exportVoiceYtDlp !== 'undefined' && exportVoiceYtDlp) {
             try { exportAvatarDownloadFiles(agg.tweets, account); } catch { /* ignore */ }
         }
-        if (typeof exportCombinedDownloadMediaRunner === 'function') {
+        if (typeof exportCombinedDownloadMediaRunner === 'function' && typeof exportVoiceYtDlp !== 'undefined' && exportVoiceYtDlp) {
             try { exportCombinedDownloadMediaRunner(account); } catch { /* ignore */ }
         }
 
-        setUiStatus(`Exported search media lists from ${agg.tweets.length} tweets.`);
+        setUiStatus(`Exported search media helper files from ${agg.tweets.length} tweets.`);
     } catch {
-        setUiStatus('Failed to export aggregated search media lists.');
+        setUiStatus('Failed to export aggregated search media helper files.');
     }
 };
-uiContainer.appendChild(exportSearchMediaBtn);
+mediaSection.appendChild(exportSearchMediaBtn);
 
 waitForBodyReady().then(() => {
     // Avoid duplicate UI if X's SPA re-injects the script in some edge cases.
