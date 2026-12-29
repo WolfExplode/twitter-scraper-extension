@@ -22,7 +22,8 @@ var TS = globalThis.TS || (globalThis.TS = {});
     let lastCount = 0;
     let ended = false;
     let badStatus = 0;
-    let limitedUntil = 0;
+    let limited = null;         // X's answer that there were too many requests
+    let restUntil = 0;          // set when few requests are left
 
     const update = (change) => {
         Object.assign(job, change);
@@ -64,7 +65,7 @@ var TS = globalThis.TS || (globalThis.TS = {});
         if (data.status !== 200) {
             if (!main) return;
             badStatus = data.status;
-            if (data.status === 429) limitedUntil = (data.reset * 1000 || Date.now() + 15 * 60e3) + 5000;
+            if (data.status === 429) limited = data;
             return;
         }
         let json;
@@ -74,6 +75,7 @@ var TS = globalThis.TS || (globalThis.TS = {});
         if (main) {
             answers++;
             badStatus = 0;
+            restUntil = TS.restUntil(data);
             lastCount = page.posts.length;
             ended = ended || page.ended;
         }
@@ -94,12 +96,33 @@ var TS = globalThis.TS || (globalThis.TS = {});
                 const before = answers;
                 b.dataset.tsOpened = '1';
                 b.click();
-                for (let i = 0; i < 40 && going() && answers === before && !limitedUntil; i++) await sleep(250);
+                for (let i = 0; i < 40 && going() && answers === before && !badStatus; i++) await sleep(250);
                 await soon(400, 800);
                 return true;
             }
         }
         return false;
+    }
+
+    async function waitUntil(time, status) {
+        await say(status);
+        while (Date.now() < time && going()) await sleep(1000);
+    }
+
+    const clock = (time) => new Date(time).toLocaleTimeString();
+
+    // Every page of a run is opened here, so that all of them count.
+    async function load() {
+        const { pages, pageLimit } = await chrome.storage.local.get(['pages', 'pageLimit']);
+        if (!going()) return;
+        const day = TS.localDay(new Date());
+        const count = TS.pagesOn(pages, day);
+        const most = TS.readLimit(pageLimit);
+        if (count >= most) return update({ state: 'paused', status: `Paused, as ${most} pages were opened today. Resume tomorrow, or save what's there.` });
+        await chrome.storage.local.set({ pages: { day, count: count + 1 } });
+        if (!going()) return;
+        if (onRightPage()) location.reload();
+        else location.assign(pageUrl());
     }
 
     // Returns 'done', 'reload' or 'stopped'. Throws if X doesn't load.
@@ -113,10 +136,26 @@ var TS = globalThis.TS || (globalThis.TS = {});
                 while (document.hidden && going()) await sleep(1000);
                 continue;
             }
-            if (limitedUntil) {
-                await say(`X asked to slow down. Going on at ${new Date(limitedUntil).toLocaleTimeString()}`);
-                while (Date.now() < limitedUntil && going()) await sleep(1000);
+            if (limited) {
+                const { limits, until } = TS.afterLimit(await read('limits'), Date.now(), limited.reset);
+                await chrome.storage.local.set({ limits });
+                if (!going()) return 'stopped';
+                if (!until) {
+                    await update({ state: 'paused', status: `Paused, as X asked to slow down ${limits.length} times in a few hours. Better resume tomorrow.` });
+                    return 'stopped';
+                }
+                await waitUntil(until, `X asked to slow down. Going on at ${clock(until)}`);
                 return going() ? 'reload' : 'stopped';
+            }
+            if (TS.isRefusal(badStatus)) {
+                await update({ state: 'paused', status: `Paused, as X refused with error ${badStatus}. Check that your account is fine before you resume.` });
+                return 'stopped';
+            }
+            // A search that has ended needs nothing more, so any waiting is left to go().
+            if (restUntil > Date.now() && !(ended && !/\/status\//.test(location.pathname))) {
+                await waitUntil(restUntil, `Few requests are left. Going on at ${clock(restUntil)}`);
+                still = 0;
+                continue;
             }
             if (!answers) {
                 if (badStatus || Date.now() - began > 30e3) throw new Error(badStatus ? `X answered with error ${badStatus}` : 'X loaded no posts here. Are you signed in?');
@@ -152,18 +191,18 @@ var TS = globalThis.TS || (globalThis.TS = {});
     }
 
     async function go() {
-        await soon(1000, 2500);
-        if (!going()) return;
-        if (onRightPage()) location.reload();
-        else location.assign(pageUrl());
+        const rest = Date.now() + TS.restAfter(TS.pagesOn(await read('pages'), TS.localDay(new Date())));
+        const until = Math.max(rest, restUntil);
+        await waitUntil(until, until - Date.now() > 15e3 ? `Taking a break. Going on at ${clock(until)}` : '');
+        if (going()) await load();
     }
 
     async function next() {
         if (job.phase === 'search' && job.at + 1 < job.spans.length) await update({ at: job.at + 1, tries: 0 });
         else {
             // A page often completes other conversations too, so look again each time.
-            const known = await knownPosts();
-            const open = new Set(TS.openThreads([...posts.values()], job.handle).filter((id) => !known.has(id)));
+            const complete = await isComplete();
+            const open = new Set(TS.openThreads([...posts.values()], job.handle).filter((id) => !complete(posts.get(id))));
             if (job.phase === 'threads') {
                 const threads = [...new Set([...job.threads, ...open])];
                 const at = threads.findIndex((id, i) => i > job.at && open.has(id));
@@ -177,41 +216,31 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return go();
     }
 
-    // What the output folder has.
-    async function knownPosts() {
-        if (job.everything) return new Set();
-        const { posts: known, old } = await ask({ type: 'look', handle: job.handle, folder: job.folder });
-        return new Set([...known, ...old]);
+    // Tells of a post if the output folder has it with all its replies.
+    async function isComplete() {
+        if (job.everything) return () => false;
+        const there = await ask({ type: 'look', handle: job.handle, folder: job.folder });
+        const known = new Set([...there.posts, ...there.old]);
+        const unnamed = new Set(there.unnamed);
+        return (p) => (known.has(p.id) || unnamed.has(TS.postKey(p.handle, TS.noteTime(p.at)))) && !TS.lacksReplies(p, there);
     }
 
     async function save() {
-        const mine = (p) => p.handle.toLowerCase() === job.handle.toLowerCase();
-        let list = TS.conversations([...posts.values()], job.handle);
-        if (!job.everything) {
-            const there = await ask({ type: 'look', handle: job.handle, folder: job.folder });
-            const known = new Set(there.posts);
-            const old = new Set(there.old);
-            // An old note doesn't tell which replies it has, so what is in one counts as complete.
-            list = list.filter((c) => !c.some(({ post }) => old.has(post.id)) &&
-                c.some(({ post }) => mine(post) && !known.has(post.id)));
-        }
-        if (!list.length) return update({ state: 'done', status: '', count: posts.size, result: { conversations: 0, files: 0 } });
-
-        const all = list.flat().map(({ post }) => post);
+        const list = TS.conversations([...posts.values()], job.handle);
+        const checked = job.checked || {};
+        const complete = await isComplete();
+        const open = new Set(TS.openThreads([...posts.values()], job.handle));
+        const missing = [...posts.values()].filter((p) => open.has(p.id) && !(p.id in checked) && !complete(p)).length;
         const label = job.spans ? `${job.spans.at(-1).since} to ${job.to}` : new Date().toISOString().slice(0, 10);
-        const files = await ask({
+        const saved = list.length ? await ask({
             type: 'save',
             handle: job.handle,
             folder: job.folder,
             name: `@${job.handle} ${label}.md`,
-            note: TS.writeNote(list),
-            posts: all.map((p) => p.id),
-            files: TS.filesOf(list)
-        });
-        await update({
-            state: 'done', status: '', count: posts.size,
-            result: { conversations: list.length, files }
-        });
+            list, checked,
+            everything: job.everything
+        }) : { conversations: 0, files: 0, added: 0, notes: 0 };
+        await update({ state: 'done', status: '', count: posts.size, result: { ...saved, missing } });
     }
 
     async function runPage() {
@@ -220,14 +249,18 @@ var TS = globalThis.TS || (globalThis.TS = {});
                 return await update({ state: 'paused', status: /login|onboarding/.test(location.href) ? 'X wants you to sign in. Do that, then resume.' : 'Paused, as this tab went to another page.' });
             }
             const result = await scrollThrough();
-            if (result === 'reload') return location.reload();
-            if (result === 'done') await next();
+            if (result === 'reload') return await load();
+            if (result === 'done') {
+                const read = posts.get(location.pathname.match(/\/status\/(\d+)/)?.[1]);
+                if (read) await update({ checked: { ...job.checked, [read.id]: read.replies } });
+                await next();
+            }
         } catch (e) {
             if (!going()) return;
             if ((job.tries || 0) < 2) {
                 await update({ tries: (job.tries || 0) + 1, status: `${e.message}. Trying again.` });
                 await sleep(5000);
-                if (going()) location.reload();
+                if (going()) await load();
             } else {
                 await update({ state: 'paused', status: `${e.message}.` });
             }
@@ -252,8 +285,7 @@ var TS = globalThis.TS || (globalThis.TS = {});
             await clearPosts();
             job = { ...options, tab, at: 0, tries: 0, count: 0, unsure: [], state: 'running', status: '' };
             await chrome.storage.local.set({ job });
-            if (onRightPage()) location.reload();
-            else location.assign(pageUrl());
+            await load();
         },
         async pause() {
             const stored = await read('job');
@@ -263,8 +295,7 @@ var TS = globalThis.TS || (globalThis.TS = {});
         async resume() {
             job = await read('job');
             await update({ tab: await ask({ type: 'hello' }), state: 'running', status: '', tries: 0 });
-            if (onRightPage()) location.reload();
-            else location.assign(pageUrl());
+            await load();
         },
         // Ends the run here and writes what there is.
         async saveNow() {

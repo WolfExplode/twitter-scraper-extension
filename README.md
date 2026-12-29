@@ -26,8 +26,13 @@ It searches for the posts of the account under Top, one month at a time from the
 - **Keep the tab visible.** X stops loading in a hidden tab, so the run waits until you are back. A window of its own works well.
 - **Pause, close or restart** whenever you like. The run is kept, and **Resume** works in any X tab.
 - **Save what's there** ends the run early and saves what it found.
-- **If X asks to slow down**, it waits for as long as X says and goes on by itself.
+- **It goes easy on X.** It rests 5 to 10 seconds between pages and two minutes after every 25, and waits when X says that few requests are left.
+- **If X asks to slow down**, it waits for as long as X says and a bit more, longer each time. At the fourth time within six hours it pauses.
+- **If X refuses** (error 401 or 403), it pauses at once. Check your account before you resume.
+- **At most 200 pages a day** are opened, for all accounts together. Then it pauses, and you can resume the next day. Change the number under **Options**. Scrolling isn't counted.
 - **Only this page** saves the page that is open: a post with its replies, a search, or a tab of a profile.
+
+None of this rules out that X locks or bans an account, as its terms don't allow scraping without permission.
 
 ## What you get
 
@@ -53,12 +58,31 @@ Photos have their original size and videos the best quality there is. Voice post
 The output folder itself is the record of what was saved. Nothing about it is kept in the browser. For each account, the folder with its `@name` in it is read, with all folders inside:
 
 - `scraped.json` lists the saved posts. Delete it, and those that aren't in a note either count as new.
-- Notes tell which posts older ones have, so folders from before this version just work. New replies to conversations in those are skipped, as an old note doesn't tell which replies it has.
+- Notes tell which posts older ones have, so folders from before this version just work.
 - Photos, videos and the rest count as saved if the file is there, in whatever folder.
 
-With **Only what I don't have yet**, a run saves only new conversations and files, in a note of its own. Notes are never changed or replaced, so your edits are safe.
+With **Only what's missing**, a run saves new conversations in a note of its own, and completes those that you have:
 
-Tweets on X that you have get a green outline. Turn that off under **Options**.
+- It opens posts again that have more comments on X than in your notes, if **Open posts to get all replies** is on. It remembers in `scraped.json` how many X counted, so a post is opened again only once it has new ones.
+- Missing comments are added to the note that has the post, below what they answer. Nothing in a note is ever removed or reworded, so your edits and translations stay. Added comments are in their original language.
+- Photos and videos that a note shows but that aren't in the folder are downloaded again.
+
+To complete one post, open it and click **Only this page**. To complete an account, choose the days and click **Start**. Don't edit a note while a run is saving to it.
+
+A comment counts as there if the note has one of that account and minute, as notes have no links for comments. Text that is wrong or missing within a post isn't repaired. Notes over about 1.4 MB can't be changed, as the browser can't save them.
+
+Turn **Only what's missing** off to write everything in a new note and change none.
+
+Tweets on X that you have get an outline, and a line below that tells of their comments:
+
+- **Green**: all comments are saved, or there are none.
+- **Orange**: `Saved, with 2 of 5 comments`. X counts only direct replies.
+- **Green** with `X didn't show more`: X counts more, but didn't show them when the post was opened.
+- **Grey**: saved, but the notes can't tell how many of its comments are.
+
+A comment without an outline isn't saved. To get what is missing, open the post and click **Only this page**.
+
+Notes from before `scraped.json` don't tell which replies they have, so those are recognized by account and minute. Turn all this off under **Options**.
 
 ### Saving in another folder
 
@@ -78,6 +102,8 @@ To see what is there, the extension needs **Allow access to file URLs**, on its 
 | `src/parse.js` | Turns those into plain posts. Fix this one when X changes its data |
 | `src/note.js` | Writes the note |
 | `src/plan.js` | Dates, addresses, and which posts to open |
+| `src/pace.js` | When to wait or stop, to go easy on X |
+| `src/fix.js` | Finds what notes lack, and adds it |
 | `src/run.js` | Goes through the pages |
 | `src/background.js` | Downloads, and reads the output folder |
 | `src/shelf.js` | Understands folder listings, notes and `scraped.json` |

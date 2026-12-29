@@ -47,13 +47,14 @@
     <label>Search one<select id="step"><option value="week">week at a time</option><option value="month" selected>month at a time</option><option value="quarter">quarter at a time</option></select></label>
     <label>Folder of this account<input id="folder" autocomplete="off" spellcheck="false"></label>
     <label class="check"><input type="checkbox" id="threads" checked><span>Open posts to get all replies <span class="dim">(slower)</span></span></label>
-    <label class="check"><input type="checkbox" id="new" checked><span>Only what I don't have yet</span></label>
+    <label class="check"><input type="checkbox" id="new" checked><span>Only what's missing <span class="dim">(adds missing comments to my notes)</span></span></label>
     <div class="row"><button class="main" id="start">Start</button><button id="page">Only this page</button></div>
     <p class="bad" id="problem" hidden></p>
     <p class="dim" id="known"></p>
     <details>
       <summary>Options</summary>
-      <label class="check"><input type="checkbox" id="mark"><span>Outline tweets on X that I have</span></label>
+      <label class="check"><input type="checkbox" id="mark"><span>Outline tweets on X that I have, and tell how many of their comments</span></label>
+      <label>Most pages to open a day<input id="pageLimit" type="number" min="1" step="1"></label>
       <label>Folder to save in<input id="output" autocomplete="off" spellcheck="false" placeholder="D:\\Archive\\twitter"></label>
       <p class="bad" id="outputProblem" hidden></p>
     </details>
@@ -196,7 +197,11 @@
         $('count').textContent = `${job.count} posts found`;
         const r = job.result;
         $('status').textContent = state !== 'done' ? job.status : [
-            r.conversations ? `Saved ${r.conversations} conversations with ${r.files} new files.` : 'Nothing new to save.',
+            r.conversations ? `Saving ${r.conversations} new conversations.` : '',
+            r.added ? `Adding ${r.added} missing posts to ${r.notes} of your notes.` : '',
+            r.files ? `Downloading ${r.files} files.` : '',
+            r.conversations || r.added || r.files ? '' : 'Nothing was missing.',
+            r.missing ? `${r.missing} posts may have more comments on X, as they weren't opened.` : '',
             job.unsure.length ? `${job.unsure.length} pages may have more posts than X loaded.` : ''
         ].filter(Boolean).join(' ');
         show('pause', state === 'running');
@@ -249,6 +254,10 @@
         show('outputProblem', !!text);
     }
     $('output').onchange = () => output($('output').value);
+    $('pageLimit').onchange = run(() => {
+        const pageLimit = $('pageLimit').value = TS.readLimit($('pageLimit').value);
+        return chrome.storage.local.set({ pageLimit });
+    });
     $('all').onclick = () => { touched.delete('range'); pickAll(); };
     $('month').onclick = () => { touched.add('range'); calendar.wholeMonth(); };
     $('newer').onclick = () => { touched.add('range'); calendar.set(newest, today()); };
@@ -268,7 +277,8 @@
     });
 
     (async () => {
-        const { job, downloads, ui, choices } = await chrome.storage.local.get(['job', 'downloads', 'ui', 'choices']);
+        const { job, downloads, ui, choices, pageLimit } = await chrome.storage.local.get(['job', 'downloads', 'ui', 'choices', 'pageLimit']);
+        $('pageLimit').value = TS.readLimit(pageLimit);
         if (choices) {
             $('step').value = choices.step;
             $('threads').checked = choices.threads;

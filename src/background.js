@@ -3,7 +3,7 @@
 // Downloads files a few at a time, and reads the output folder to tell what is there already.
 // Chrome may stop this at any time, so what is still to do is in storage. What was done is only
 // in the folder itself.
-importScripts('plan.js', 'shelf.js');
+importScripts('plan.js', 'note.js', 'shelf.js', 'fix.js');
 
 const AT_ONCE = 4;
 const TRIES = 3;
@@ -25,7 +25,11 @@ function dataUrl(bytes, type) {
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return `data:${type};base64,${btoa(s)}`;
 }
-const textUrl = (text, type) => dataUrl(new TextEncoder().encode(text), `${type};charset=utf-8`);
+function textUrl(text, type) {
+    const url = dataUrl(new TextEncoder().encode(text), `${type};charset=utf-8`);
+    if (url.length > 2e6) throw new Error('This is too long for the browser to save');
+    return url;
+}
 
 // Where the browser saves to. It only tells by saving something.
 async function downloadsFolder() {
@@ -94,26 +98,53 @@ async function accountFolders() {
 
 // posts: those in scraped.json. old: those that only a note has, from before there was a scraped.json.
 // files: names of all files, in folders inside as well.
+// replies: how many replies the notes have to a post, by its id, or its account and time if it is a reply itself.
+// unnamed: replies in notes from before scraped.json, which nothing else tells of.
+// checked: how many replies X counted for a post when its page was read.
+// notes: { file, text } of each.
 async function readAccount(folder) {
     const top = `${await outputFolder()}/${folder}`;
     const files = [];
     const old = new Set();
+    const notes = [];
     let posts = [];
+    let checked = {};
     const visit = async (path) => {
         await Promise.all((await list(path)).map(async (f) => {
             const at = `${path}/${f.name}`;
             if (f.folder) return visit(at);
-            if (path === top && f.name === TS.STATUS) posts = TS.readStatus(await readText(at));
-            else if (/\.md$/i.test(f.name)) for (const id of TS.noteIds(await readText(at))) old.add(id);
+            if (path === top && f.name === TS.STATUS) {
+                const text = await readText(at);
+                posts = TS.readStatus(text);
+                checked = TS.readChecked(text);
+            }
+            else if (/\.md$/i.test(f.name)) {
+                const text = await readText(at);
+                for (const id of TS.noteIds(text)) old.add(id);
+                notes.push({ file: at.slice(top.length + 1), text });
+            }
             else files.push(f.name);
         }));
     };
     await visit(top);
     for (const id of posts) old.delete(id);
-    return { posts, old: [...old], files };
+    const replies = {};
+    const unnamed = new Set();
+    for (const { text } of notes) {
+        const note = TS.readNote(text);
+        const isOld = note.some((p) => old.has(p.id));
+        for (const { id, key, got } of note) {
+            if (!id && isOld) unnamed.add(key);
+            if (got === undefined) continue;
+            const name = id || key;
+            const before = replies[name];
+            replies[name] = got === null || before === null ? null : Math.max(got, before || 0);
+        }
+    }
+    return { posts, old: [...old], files, replies, unnamed: [...unnamed], checked, notes };
 }
 
-const nothing = () => ({ posts: [], old: [], files: [] });
+const nothing = () => ({ posts: [], old: [], files: [], replies: {}, unnamed: [], checked: {}, notes: [] });
 
 async function lookAt(folder) {
     return (await accountFolders()).some((f) => f.toLowerCase() === folder.toLowerCase()) ? readAccount(folder) : nothing();
@@ -134,11 +165,19 @@ async function begin(item) {
     if (/\.m4a$/.test(item.file)) url = await audioUrl(item.url);
     if (item.note) url = textUrl(item.note, 'text/markdown');
     // Read again right before writing, so that nothing in it gets lost. If it can't be read, this throws.
-    if (item.posts) url = textUrl(TS.writeStatus(item.handle, [...(await lookAt(item.folder)).posts, ...item.posts]), 'application/json');
+    if (item.posts) {
+        const there = await lookAt(item.folder);
+        url = textUrl(TS.writeStatus(item.handle, [...there.posts, ...item.posts], { ...there.checked, ...item.checked }), 'application/json');
+    }
+    if (item.fix) {
+        const text = await readText(`${await outputFolder()}/${item.folder}/${item.file}`);
+        if (text.includes('\ufffd')) throw new Error('This note is not in UTF-8, so it was left as it is');
+        url = textUrl(TS.fixNote(text, item.fix.list, new Set(item.fix.add)), 'text/markdown');
+    }
     return chrome.downloads.download({
         url,
         filename: `${await saveName()}/${item.folder}/${item.file}`,
-        conflictAction: item.posts ? 'overwrite' : 'uniquify',
+        conflictAction: item.posts || item.fix ? 'overwrite' : 'uniquify',
         saveAs: false
     });
 }
@@ -148,6 +187,8 @@ async function pump() {
     while (Object.keys(d.active).length < AT_ONCE && d.queue.length) {
         // While one status is being written it can't be read, and the next has to add to it.
         if (d.queue[0].posts && Object.values(d.active).some((a) => a.posts)) break;
+        // The same goes for a note that is being changed.
+        if (d.queue[0].fix && Object.values(d.active).some((a) => same(a, d.queue[0]))) break;
         const item = d.queue.shift();
         try {
             d.active[await begin(item)] = item;
@@ -172,7 +213,7 @@ async function settle(id, state, error) {
         const [folder, rest] = (saved?.filename || '').replace(/\\/g, '/').split(`/${await saveName()}/${item.folder}/`);
         if (rest) await write('downloadsFolder', folder);
         // Only a note that is there makes its posts saved.
-        if (item.noted) d.queue.unshift({ handle: item.handle, folder: item.folder, file: TS.STATUS, posts: item.noted });
+        if (item.noted) d.queue.unshift({ handle: item.handle, folder: item.folder, file: TS.STATUS, posts: item.noted, checked: item.checked });
         if (item.posts) await write('savedAt', Date.now());
     } else if (error !== 'USER_CANCELED' && (item.tries || 0) + 1 < TRIES) {
         d.queue.push({ ...item, tries: (item.tries || 0) + 1 });
@@ -202,22 +243,39 @@ chrome.runtime.onStartup.addListener(() => inLine(catchUp));
 const answers = {
     hello: async (_, sender) => sender.tab.id,
 
-    async save({ handle, folder, name, note, posts, files }) {
+    // list: conversations. checked: how many replies X counted for the posts whose pages were read.
+    // everything: writes all of them in a new note, also what there is already.
+    async save({ handle, folder, name, list, everything, checked = {} }) {
         // Without the link, the browser would make a real folder in its place.
         const { path } = await output();
         if (path) await linkTo(path);
-        const { files: there } = await lookAt(folder);
+        const account = await lookAt(folder);
+        const saved = new Set([...account.posts, ...account.old]);
+        const unnamed = new Set(account.unnamed);
+        const isKnown = (p) => saved.has(p.id) || unnamed.has(TS.postKey(p.handle, TS.noteTime(p.at)));
+        const plan = everything ? { fresh: list, there: [], fixes: [], files: [] } : TS.planSave(account.notes, list, handle, isKnown);
+        const files = [...new Map([...TS.filesOf(plan.fresh), ...plan.files].map((f) => [f.file, f])).values()];
+        const checkedOf = (ids) => Object.fromEntries(ids.filter((id) => id in checked).map((id) => [id, checked[id]]));
         const d = await read('downloads', emptyDownloads());
         if (!d.queue.length && !Object.keys(d.active).length) Object.assign(d, { failed: [], done: 0 });
-        const have = new Set(there);
+        const have = new Set(account.files);
         const coming = [...d.queue, ...Object.values(d.active)];
         const fresh = files
             .map((f) => ({ handle, folder, url: f.url, file: `attachments/${f.file}`, name: f.file }))
             .filter((f) => !have.has(f.name) && !coming.some((c) => same(c, f)));
-        d.queue.push({ handle, folder, note, file: name, noted: posts }, ...fresh);
+        if (plan.fresh.length) {
+            const ids = plan.fresh.flat().map(({ post }) => post.id);
+            d.queue.push({ handle, folder, note: TS.writeNote(plan.fresh), file: name, noted: ids, checked: checkedOf(ids) });
+        }
+        for (const { file, list, add, ids } of plan.fixes) {
+            d.queue.push({ handle, folder, file, fix: { list, add }, noted: ids, checked: checkedOf(ids) });
+        }
+        const seen = checkedOf(plan.there);
+        if (Object.keys(seen).length) d.queue.push({ handle, folder, file: TS.STATUS, posts: Object.keys(seen), checked: seen });
+        d.queue.push(...fresh);
         await write('downloads', d);
         await pump();
-        return fresh.length;
+        return { conversations: plan.fresh.length, files: fresh.length, added: plan.fixes.reduce((n, f) => n + f.add.length, 0), notes: plan.fixes.length };
     },
 
     // Tells the output folder, or changes it to what was typed.
@@ -236,13 +294,19 @@ const answers = {
     // What the output folder has of an account. `folder` is found by the account if left out.
     async look({ handle, folder }) {
         const name = folder || TS.folderFor(handle, await accountFolders());
-        return { root: await outputFolder(), folder: name, ...(name ? await lookAt(name) : nothing()) };
+        const { notes, ...account } = name ? await lookAt(name) : nothing();
+        return { root: await outputFolder(), folder: name, ...account };
     },
 
-    // Every post there is, of all accounts.
+    // Every post there is, of all accounts, and how many replies there are to them.
     async known() {
         const all = await Promise.all((await accountFolders()).map((f) => readAccount(f).catch(nothing)));
-        return [...new Set(all.flatMap((a) => [...a.posts, ...a.old]))];
+        return {
+            posts: [...new Set(all.flatMap((a) => [...a.posts, ...a.old]))],
+            unnamed: all.flatMap((a) => a.unnamed),
+            replies: Object.assign({}, ...all.map((a) => a.replies)),
+            checked: Object.assign({}, ...all.map((a) => a.checked))
+        };
     },
 
     async retry() {

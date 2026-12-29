@@ -24,7 +24,7 @@ var TS = globalThis.TS || (globalThis.TS = {});
 
     const EMBED = { photo: '400', video: 'vid-20', voice: 'aud' };
 
-    function postLines(post, withLink) {
+    function postLines(post, withLink = false) {
         const when = time(post.at);
         const avatar = post.avatar ? `![[${post.avatar.file}|18]]` : '';
         const lines = [`${avatar}**${escape('@' + post.handle)}** [${when}]${withLink ? `(${link(post.id)})` : ''}`];
@@ -100,5 +100,5 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return [...files].map(([file, url]) => ({ file, url }));
     }
 
-    Object.assign(TS, { conversations, writeNote, filesOf });
+    Object.assign(TS, { noteTime: time, postLines, conversations, writeNote, filesOf });
 })();

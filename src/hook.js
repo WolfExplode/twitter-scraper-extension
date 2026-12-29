@@ -6,10 +6,15 @@
     const TIMELINE = /\/graphql\/[^/]+\/(\w*Timeline|\w*Tweets\w*|TweetDetail|TweetResult\w*)(?:\?|$)/;
     const wanted = (url) => TIMELINE.test(url);
 
-    const report = (url, status, reset, body) => window.postMessage({
+    // `header` reads a header of the answer, and gives null if it isn't there.
+    const number = (text) => text === null || text === '' || isNaN(text) ? null : Number(text);
+    const report = (url, status, header, body) => window.postMessage({
         from: 'twitter-scraper-hook',
         op: url.match(TIMELINE)[1],
-        status, reset: Number(reset) || 0, body
+        status, body,
+        reset: number(header('x-rate-limit-reset')) || 0,
+        limit: number(header('x-rate-limit-limit')),
+        remaining: number(header('x-rate-limit-remaining'))
     }, location.origin);
 
     const open = XMLHttpRequest.prototype.open;
@@ -25,7 +30,7 @@
             this.addEventListener('load', () => {
                 try {
                     const body = typeof this.response === 'string' ? this.response : JSON.stringify(this.response);
-                    report(url, this.status, this.getResponseHeader('x-rate-limit-reset'), body);
+                    report(url, this.status, (name) => this.getResponseHeader(name), body);
                 } catch { /* never get in X's way */ }
             });
         }
@@ -39,7 +44,7 @@
         if (wanted(url)) {
             answer.then(async (r) => {
                 const copy = r.clone();
-                report(url, r.status, r.headers.get('x-rate-limit-reset'), await copy.text());
+                report(url, r.status, (name) => r.headers.get(name), await copy.text());
             }).catch(() => {});
         }
         return answer;

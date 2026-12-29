@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-for (const f of ['parse', 'note', 'plan', 'shelf']) require(`../src/${f}.js`);
+for (const f of ['parse', 'note', 'plan', 'pace', 'shelf', 'fix']) require(`../src/${f}.js`);
 const TS = globalThis.TS;
 
 const user = (name) => ({ user_results: { result: { core: { screen_name: name, name }, avatar: { image_url: `https://pbs.twimg.com/profile_images/1/${name}Pic_normal.jpg` } } } });
@@ -178,4 +178,108 @@ test('takes any folder to save in', () => {
     assert.deepEqual(read('twitter'), { name: 'twitter', path: '' });
     assert.deepEqual(read(''), { name: 'twitter', path: '' });
     assert.throws(() => read('C:\\Users\\me\\Downloads'));
+});
+
+test('rests before X runs out of requests', () => {
+    assert.equal(TS.restUntil({ remaining: 6, limit: 50, reset: 100 }), 0);
+    assert.equal(TS.restUntil({ remaining: 5, limit: 50, reset: 100 }), 105000);
+    assert.equal(TS.restUntil({ remaining: 0, limit: null, reset: 100 }), 105000);
+    assert.equal(TS.restUntil({ remaining: null, limit: null, reset: 100 }), 0);
+});
+
+test('waits longer for each limit, then stops, and forgets old ones', () => {
+    const min = 60e3;
+    const now = 1e12;
+    const reset = now / 1000 + 600;
+    let limits;
+    const waits = [1, 2, 3, 4].map(() => {
+        const r = TS.afterLimit(limits, now, reset);
+        limits = r.limits;
+        return r.until && (r.until - now) / min;
+    });
+    assert.deepEqual(waits, [11, 25, 55, 0]);
+    assert.equal(TS.afterLimit(limits, now + 361 * min, 0).until, now + (361 + 16) * min);
+});
+
+test('counts pages by day, and takes only a sensible limit', () => {
+    assert.equal(TS.pagesOn({ day: '2026-01-01', count: 7 }, '2026-01-01'), 7);
+    assert.equal(TS.pagesOn({ day: '2026-01-01', count: 7 }, '2026-01-02'), 0);
+    assert.equal(TS.pagesOn(undefined, '2026-01-02'), 0);
+    assert.equal(TS.readLimit('50'), 50);
+    for (const bad of [undefined, '', '0', '-1', '1.5', 'x']) assert.equal(TS.readLimit(bad), 200);
+    assert.equal(TS.restAfter(25), 120000);
+    assert.ok(TS.restAfter(26) <= 10000);
+});
+
+test('counts the replies that a note has', () => {
+    const reply = (to) => ({ in_reply_to_status_id_str: to });
+    const list = (...tweets) => TS.readNote(TS.writeNote(TS.conversations(read(...tweets), 'me_x')));
+    const plain = list(tweet('1', 'me_x', 'a'), tweet('2', 'me_x', 'b', {}, reply('1')), tweet('3', 'you', 'c', {}, reply('1')),
+        tweet('4', 'me_x', 'd', {}, reply('3')), tweet('5', 'x', 'e', {}, reply('1')), tweet('6', 'me_x', 'f', {}, reply('5')), tweet('7', 'x', 'g', {}, reply('6')),
+        tweet('8', 'me_x', 'h'));
+    assert.deepEqual(plain.map((p) => [p.id || p.key, p.got]), [
+        ['8', 0], ['1', 3], ['me_x Sep 01 2025 00:02 UTC', 0], ['you Sep 01 2025 00:03 UTC', 1], ['me_x Sep 01 2025 00:04 UTC', 0],
+        ['x Sep 01 2025 00:05 UTC', null], ['me_x Sep 01 2025 00:06 UTC', null], ['x Sep 01 2025 00:07 UTC', 0]]);
+    const quoting = list(tweet('2', 'me_x', 'a', { quoted_status_result: { result: tweet('1', 'you', 'q') } }),
+        tweet('3', 'you', 'b', {}, reply('2')), tweet('4', 'me_x', 'c', {}, reply('3')), tweet('5', 'you', 'd', {}, reply('2')));
+    assert.deepEqual(quoting.map((p) => p.got), [2, 1, 0, 0]);
+    assert.equal(TS.readNote('**@me** [Dec 08 2025 11:03 UTC](https://x.com/me/status/1)\na\n\t**@me** [Dec 08 2025 11:15 UTC]\n\tb')[0].got, undefined);
+});
+
+const re = (to, more = {}) => ({ in_reply_to_status_id_str: to, conversation_id_str: '1', ...more });
+const fix = (text, posts, known = () => false) => {
+    const list = TS.conversations(posts, 'me');
+    const plan = TS.planSave([{ file: 'a.md', text }], list, 'me', known);
+    return { ...plan, text: plan.fixes.reduce((s, f) => TS.fixNote(s, f.list, new Set(f.add)), text) };
+};
+
+test('adds missing replies where they belong, and only once', () => {
+    for (const top of [{}, { quoted_status_result: { result: tweet('20', 'q', 'quoted') } }]) {
+        const all = read(tweet('1', 'me', 'top', top), tweet('2', 'you', 'b', {}, re('1')), tweet('3', 'me', 'c', {}, re('2')), tweet('4', 'x', 'd', {}, re('3')),
+            tweet('5', 'x', 'e', {}, re('1')), tweet('6', 'me', 'f', {}, re('5')), tweet('7', 'you', 'g', {}, re('1')));
+        const whole = TS.writeNote(TS.conversations(all, 'me'));
+        for (let gone = 0; gone < 64; gone++) {
+            // Without a post, what is below it isn't there either.
+            const left = all.filter((p) => { for (let q = p; q; q = all.find((o) => o.id === q.replyTo)) if (q.id !== '1' && gone >> (q.id - 2) & 1) return false; return true; });
+            const r = fix(TS.writeNote(TS.conversations(left, 'me')), all);
+            assert.equal(r.text, whole, `without ${gone}`);
+            assert.equal(r.fresh.length, 0);
+            assert.equal(fix(r.text, all).fixes.length, 0);
+        }
+    }
+});
+
+test('keeps edits, translations and other names, and adds no doubles', () => {
+    const all = read(tweet('1', 'me', 'top'), tweet('2', 'new_name', 'b', {}, re('1')), tweet('3', 'you', 'c', {}, re('1')), tweet('4', 'x', 'd', {}, re('1')));
+    const text = '# Mine\r\n\r\n**@me** [Sep 01, 2025 00:01 UTC](https://x.com/i/web/status/1)\r\ntranslated\r\n\t**@old** [Sep 01 2025 00:02 UTC]\r\n\tb!\r\n\t**@you** [Sep 01 2025 00:03 UTC]\r\n\tother words\r\n\r\nmy own words\r\n';
+    const r = fix(text, all);
+    assert.deepEqual(r.fixes[0].add, ['4']);
+    assert.equal(r.text, text.replace('other words\r\n', (s) => `${s}\t${TS.postLines(all[3]).join('\r\n\t')}\r\n`));
+});
+
+test('tells posts of the same minute apart by their text', () => {
+    const at = { created_at: 'Mon Sep 01 00:02:00 +0000 2025' };
+    const all = read(tweet('1', 'me', 'top'), tweet('2', 'me', 'b', {}, re('1', at)), tweet('3', 'me', 'c', {}, re('1', at)));
+    assert.deepEqual(fix(TS.writeNote(TS.conversations([all[0], all[2]], 'me')), all).fixes[0].add, ['2']);
+});
+
+test('puts what no note has in a new note, and files only if a note shows them', () => {
+    const all = read(tweet('1', 'me', 'a', {}, { extended_entities: { media: [video] } }), tweet('8', 'me', 'new'), tweet('9', 'me', 'known'));
+    const r = fix(TS.writeNote(TS.conversations([all[0]], 'me')).replace('me_mePic', 'me_older'), all, (p) => p.id === '9');
+    assert.deepEqual(r.fresh.map((c) => c[0].post.id), ['8']);
+    assert.deepEqual(r.files.map((f) => f.file), ['high.mp4']);
+});
+
+test('opens a post again only if X may have more', () => {
+    const [p] = read(tweet('1', 'me', 'a', {}, { reply_count: 3 }));
+    assert.equal(TS.lacksReplies(p, { replies: { 1: 2 } }), true);
+    assert.equal(TS.lacksReplies(p, { replies: { 1: 3 } }), false);
+    assert.equal(TS.lacksReplies(p, { replies: { 1: 2 }, checked: { 1: 3 } }), false);
+    assert.equal(TS.lacksReplies(p, { replies: { 1: null } }), false);
+    assert.equal(TS.lacksReplies(p, { replies: { 'me Sep 01 2025 00:01 UTC': 0 } }), true);
+    assert.deepEqual(TS.readChecked(TS.writeStatus('me', ['1'], { 1: 3 })), { 1: 3 });
+});
+
+test('names a reply in a note like its post on X', () => {
+    assert.equal(TS.postKey('AkikoAtakodo', TS.noteTime(TS.timeOfPost('2135607893315690739'))), 'akikoatakodo Dec 23 2026 05:26 UTC');
 });

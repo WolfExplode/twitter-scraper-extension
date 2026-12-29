@@ -33,8 +33,9 @@ var TS = globalThis.TS || (globalThis.TS = {});
 
     const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-    // The day that a post was made, which its id tells since November 2010.
-    const dayOfPost = (id) => localDay(new Date(Number(BigInt(id) >> 22n) + 1288834974657));
+    // When a post was made, which its id tells since November 2010.
+    const timeOfPost = (id) => Number(BigInt(id) >> 22n) + 1288834974657;
+    const dayOfPost = (id) => localDay(new Date(timeOfPost(id)));
 
     // since: and until: go half a day or more past their dates, so this gives the exact times of local days.
     const seconds = (day) => new Date(`${day}T00:00:00`) / 1000;
@@ -75,5 +76,5 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return String(s).replace(/[<>:"/\\|?*\u0000-\u001f\u200b-\u200f\u202a-\u202e]/g, '_').replace(/\s+/g, ' ').trim().replace(/^[.~]+|[. ]+$/g, '').slice(0, 100);
     }
 
-    Object.assign(TS, { spans, localDay, dayOfPost, searchUrl, handleOf, openThreads, folderName });
+    Object.assign(TS, { spans, localDay, timeOfPost, dayOfPost, searchUrl, handleOf, openThreads, folderName });
 })();
