@@ -6,6 +6,7 @@
     let unnamed = new Set();
     let replies = {};
     let checked = {};
+    const seen = new Map();     // posts that X loaded, as they tell what they answer
     let on = false;
     let waiting = 0;
 
@@ -23,12 +24,28 @@
         return number ? Number(number[0].replace(/\D/g, '')) : null;
     }
 
-    function describe(got, all, seen) {
+    const isSaved = (post) => posts.has(post.id) || unnamed.has(post.key);
+
+    // The comments of a post among those that X loaded: how many are saved, and how many aren't.
+    function loaded(id) {
+        const all = [...seen.values()].filter((p) => p.replyTo === id);
+        const saved = all.filter(isSaved).length;
+        return { saved, unsaved: all.length - saved };
+    }
+
+    // got: [at least, at most] from the notes, or null. read: how many X counted when all that it shows was saved.
+    function describe(got, counted, read, { saved, unsaved }) {
+        // The number on X can lag behind.
+        const all = counted === null ? null : Math.max(counted, saved + unsaved);
         if (all === 0) return ['all', 'Saved. No comments'];
-        if (got === null || all === null) return ['unsure', 'Saved. Can\'t tell how many of its comments are'];
-        if (got < all && seen >= all) return ['all', `Saved, with ${got} of ${all} comments. X didn't show more`];
-        if (got < all) return ['some', `Saved, with ${got} of ${all} comments`];
-        return ['all', all === 1 ? 'Saved, with its comment' : `Saved, with all ${all} comments`];
+        if (all === null) return ['unsure', 'Saved. Can\'t tell how many of its comments are'];
+        const least = Math.max(got?.[0] || 0, saved);
+        const most = Math.max(least, Math.min(got?.[1] ?? all, all - unsaved));
+        if (least >= all && !unsaved) return ['all', all === 1 ? 'Saved, with its comment' : `Saved, with all ${all} comments`];
+        if (read >= all && !unsaved) return ['all', least === most ? `Saved, with ${least} of ${all} comments. X didn't show more` : 'Saved, with all comments that X showed'];
+        if (least === most) return ['some', `Saved, with ${least} of ${all} comments`];
+        if (most < all) return ['some', `Saved, with ${least} to ${most} of ${all} comments`];
+        return ['unsure', least ? `Saved, with at least ${least} of ${all} comments` : 'Saved. Can\'t tell how many of its comments are'];
     }
 
     function set(el, name, value) {
@@ -41,15 +58,25 @@
         // Tweets, and the tiles that the photos of a profile are shown as.
         for (const el of document.querySelectorAll('article, [data-testid="cellInnerDiv"] li')) {
             const post = on ? postOf(el) : null;
-            const saved = !!post && (posts.has(post.id) || unnamed.has(post.key));
+            const saved = !!post && isSaved(post);
             const tile = el.matches('li');
             const [state, text] = !saved ? [null, null] : tile ? ['all', null]
-                : describe(replies[post.id] ?? replies[post.key] ?? null, commentsOnX(el), checked[post.id]);
+                : describe(TS.gotOf(replies, post.id, post.key), commentsOnX(el), checked[post.id], loaded(post.id));
             set(el, 'data-ts-saved', state);
             set(el, 'data-ts-comments', text);
         }
     }
     const soon = () => { waiting ||= setTimeout(mark, 150); };
+
+    window.addEventListener('message', (e) => {
+        if (e.source !== window || e.origin !== location.origin || e.data?.from !== 'twitter-scraper-hook' || e.data.status !== 200) return;
+        try {
+            for (const p of TS.readTimeline(JSON.parse(e.data.body)).posts) {
+                seen.set(p.id, { id: p.id, key: TS.postKey(p.handle, TS.noteTime(p.at)), replyTo: p.replyTo });
+            }
+        } catch { return; }
+        soon();
+    });
 
     async function load() {
         const { ui } = await chrome.storage.local.get('ui');

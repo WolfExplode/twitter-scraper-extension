@@ -15,6 +15,8 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return value;
     }
 
+    const HISTORY = 50;         // runs to remember
+
     let job = null;             // the run, if this tab is doing it
     let posts = new Map();
     let early = [];             // what X loaded before we knew if there is a run
@@ -225,6 +227,7 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return (p) => (known.has(p.id) || unnamed.has(TS.postKey(p.handle, TS.noteTime(p.at)))) && !TS.lacksReplies(p, there);
     }
 
+    // Writes what was found, notes the run in the history, and ends it.
     async function save() {
         const list = TS.conversations([...posts.values()], job.handle);
         const checked = job.checked || {};
@@ -240,7 +243,10 @@ var TS = globalThis.TS || (globalThis.TS = {});
             list, checked,
             everything: job.everything
         }) : { conversations: 0, files: 0, added: 0, notes: 0 };
-        await update({ state: 'done', status: '', count: posts.size, result: { ...saved, missing } });
+        const { handle, page, from, to, unsure } = job;
+        const entry = { at: Date.now(), handle, page, from, to, count: posts.size, ...saved, missing, unsure: unsure.length };
+        await chrome.storage.local.set({ history: [entry, ...await read('history') || []].slice(0, HISTORY) });
+        await end();
     }
 
     async function runPage() {
@@ -278,6 +284,12 @@ var TS = globalThis.TS || (globalThis.TS = {});
         posts = new Map();
     }
 
+    async function end() {
+        job = null;
+        await chrome.storage.local.remove('job');
+        await clearPosts();
+    }
+
     Object.assign(TS, {
         ask,
         async start(options) {
@@ -304,11 +316,7 @@ var TS = globalThis.TS || (globalThis.TS = {});
             await loadPosts();
             await save();
         },
-        async discard() {
-            job = null;
-            await clearPosts();
-            await chrome.storage.local.remove('job');
-        }
+        discard: end
     });
 
     // Another tab may have paused or taken over the run.

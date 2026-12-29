@@ -218,11 +218,11 @@ test('counts the replies that a note has', () => {
         tweet('4', 'me_x', 'd', {}, reply('3')), tweet('5', 'x', 'e', {}, reply('1')), tweet('6', 'me_x', 'f', {}, reply('5')), tweet('7', 'x', 'g', {}, reply('6')),
         tweet('8', 'me_x', 'h'));
     assert.deepEqual(plain.map((p) => [p.id || p.key, p.got]), [
-        ['8', 0], ['1', 3], ['me_x Sep 01 2025 00:02 UTC', 0], ['you Sep 01 2025 00:03 UTC', 1], ['me_x Sep 01 2025 00:04 UTC', 0],
-        ['x Sep 01 2025 00:05 UTC', null], ['me_x Sep 01 2025 00:06 UTC', null], ['x Sep 01 2025 00:07 UTC', 0]]);
+        ['8', [0, 0]], ['1', [3, 3]], ['me_x Sep 01 2025 00:02 UTC', [0, 0]], ['you Sep 01 2025 00:03 UTC', [1, 1]], ['me_x Sep 01 2025 00:04 UTC', [0, 0]],
+        ['x Sep 01 2025 00:05 UTC', [1, 2]], ['me_x Sep 01 2025 00:06 UTC', [0, 1]], ['x Sep 01 2025 00:07 UTC', [0, 0]]]);
     const quoting = list(tweet('2', 'me_x', 'a', { quoted_status_result: { result: tweet('1', 'you', 'q') } }),
         tweet('3', 'you', 'b', {}, reply('2')), tweet('4', 'me_x', 'c', {}, reply('3')), tweet('5', 'you', 'd', {}, reply('2')));
-    assert.deepEqual(quoting.map((p) => p.got), [2, 1, 0, 0]);
+    assert.deepEqual(quoting.map((p) => p.got[1]), [2, 1, 0, 0]);
     assert.equal(TS.readNote('**@me** [Dec 08 2025 11:03 UTC](https://x.com/me/status/1)\na\n\t**@me** [Dec 08 2025 11:15 UTC]\n\tb')[0].got, undefined);
 });
 
@@ -272,14 +272,32 @@ test('puts what no note has in a new note, and files only if a note shows them',
 
 test('opens a post again only if X may have more', () => {
     const [p] = read(tweet('1', 'me', 'a', {}, { reply_count: 3 }));
-    assert.equal(TS.lacksReplies(p, { replies: { 1: 2 } }), true);
-    assert.equal(TS.lacksReplies(p, { replies: { 1: 3 } }), false);
-    assert.equal(TS.lacksReplies(p, { replies: { 1: 2 }, checked: { 1: 3 } }), false);
+    assert.equal(TS.lacksReplies(p, { replies: { 1: [2, 2] } }), true);
+    assert.equal(TS.lacksReplies(p, { replies: { 1: [1, 3] } }), false);
+    assert.equal(TS.lacksReplies(p, { replies: { 1: [2, 2] }, checked: { 1: 3 } }), false);
     assert.equal(TS.lacksReplies(p, { replies: { 1: null } }), false);
-    assert.equal(TS.lacksReplies(p, { replies: { 'me Sep 01 2025 00:01 UTC': 0 } }), true);
+    assert.equal(TS.lacksReplies(p, { replies: { 'me Sep 01 2025 00:01 UTC': [0, 0] } }), true);
     assert.deepEqual(TS.readChecked(TS.writeStatus('me', ['1'], { 1: 3 })), { 1: 3 });
 });
 
 test('names a reply in a note like its post on X', () => {
     assert.equal(TS.postKey('AkikoAtakodo', TS.noteTime(TS.timeOfPost('2135607893315690739'))), 'akikoatakodo Dec 23 2026 05:26 UTC');
+});
+
+test('tells posts of a thread apart that were posted in the same minute', () => {
+    const ids = ['2127370709987180895', '2127370720061821304', '2127370732325970286', '2127370740000000000'];
+    const at = { created_at: 'Mon Nov 30 11:54:00 +0000 2026' };
+    const post = (i, to) => tweet(ids[i], 'me', 'part ' + i, {}, { ...at, conversation_id_str: ids[0], in_reply_to_status_id_str: ids[to] });
+    const note = (...posts) => TS.writeNote(TS.conversations(read(...posts), 'me'));
+    const got = (...args) => TS.readNote(...args).map((p) => [ids.indexOf(p.id), p.got]);
+    const three = note(post(0), post(1, 0), post(2, 1));
+    assert.deepEqual(got(three), [[0, [1, 1]], [-1, null], [-1, null]]);
+    assert.deepEqual(got(three, ids.slice(0, 3)), [[0, [1, 1]], [1, [1, 1]], [2, [0, 0]]]);
+    // One that is known but not in the note could be any of them.
+    assert.equal(got(three, ids)[1][0], -1);
+    const four = note(post(0), post(1, 0), post(2, 1), post(3, 2));
+    assert.deepEqual(got(four, ids), [[0, [1, 1]], [1, [1, 2]], [2, [0, 1]], [3, [0, 0]]]);
+    const parents = { [ids[1]]: ids[0], [ids[2]]: ids[1], [ids[3]]: ids[2] };
+    assert.deepEqual(got(four, ids, parents), [[0, [1, 1]], [1, [1, 1]], [2, [1, 1]], [3, [0, 0]]]);
+    assert.deepEqual(TS.readParents(TS.writeStatus('me', ids, {}, parents)), parents);
 });

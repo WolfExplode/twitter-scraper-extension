@@ -98,8 +98,10 @@ async function accountFolders() {
 
 // posts: those in scraped.json. old: those that only a note has, from before there was a scraped.json.
 // files: names of all files, in folders inside as well.
-// replies: how many replies the notes have to a post, by its id, or its account and time if it is a reply itself.
-// unnamed: replies in notes from before scraped.json, which nothing else tells of.
+// replies: how many replies the notes have to a post, as [at least, at most], by its id, or its account and time if
+// that isn't known.
+// unnamed: replies in notes that scraped.json doesn't tell the id of.
+// parents: which post each reply answers.
 // checked: how many replies X counted for a post when its page was read.
 // notes: { file, text } of each.
 async function readAccount(folder) {
@@ -109,6 +111,7 @@ async function readAccount(folder) {
     const notes = [];
     let posts = [];
     let checked = {};
+    let parents = {};
     const visit = async (path) => {
         await Promise.all((await list(path)).map(async (f) => {
             const at = `${path}/${f.name}`;
@@ -117,6 +120,7 @@ async function readAccount(folder) {
                 const text = await readText(at);
                 posts = TS.readStatus(text);
                 checked = TS.readChecked(text);
+                parents = TS.readParents(text);
             }
             else if (/\.md$/i.test(f.name)) {
                 const text = await readText(at);
@@ -131,20 +135,18 @@ async function readAccount(folder) {
     const replies = {};
     const unnamed = new Set();
     for (const { text } of notes) {
-        const note = TS.readNote(text);
-        const isOld = note.some((p) => old.has(p.id));
-        for (const { id, key, got } of note) {
-            if (!id && isOld) unnamed.add(key);
+        for (const { id, key, got } of TS.readNote(text, posts, parents)) {
+            if (!id) unnamed.add(key);
             if (got === undefined) continue;
             const name = id || key;
             const before = replies[name];
-            replies[name] = got === null || before === null ? null : Math.max(got, before || 0);
+            replies[name] = got === null || before === null ? null : got.map((n, i) => Math.max(n, before?.[i] || 0));
         }
     }
-    return { posts, old: [...old], files, replies, unnamed: [...unnamed], checked, notes };
+    return { posts, old: [...old], files, replies, unnamed: [...unnamed], checked, parents, notes };
 }
 
-const nothing = () => ({ posts: [], old: [], files: [], replies: {}, unnamed: [], checked: {}, notes: [] });
+const nothing = () => ({ posts: [], old: [], files: [], replies: {}, unnamed: [], checked: {}, parents: {}, notes: [] });
 
 async function lookAt(folder) {
     return (await accountFolders()).some((f) => f.toLowerCase() === folder.toLowerCase()) ? readAccount(folder) : nothing();
@@ -167,7 +169,7 @@ async function begin(item) {
     // Read again right before writing, so that nothing in it gets lost. If it can't be read, this throws.
     if (item.posts) {
         const there = await lookAt(item.folder);
-        url = textUrl(TS.writeStatus(item.handle, [...there.posts, ...item.posts], { ...there.checked, ...item.checked }), 'application/json');
+        url = textUrl(TS.writeStatus(item.handle, [...there.posts, ...item.posts], { ...there.checked, ...item.checked }, { ...there.parents, ...item.parents }), 'application/json');
     }
     if (item.fix) {
         const text = await readText(`${await outputFolder()}/${item.folder}/${item.file}`);
@@ -213,7 +215,7 @@ async function settle(id, state, error) {
         const [folder, rest] = (saved?.filename || '').replace(/\\/g, '/').split(`/${await saveName()}/${item.folder}/`);
         if (rest) await write('downloadsFolder', folder);
         // Only a note that is there makes its posts saved.
-        if (item.noted) d.queue.unshift({ handle: item.handle, folder: item.folder, file: TS.STATUS, posts: item.noted, checked: item.checked });
+        if (item.noted) d.queue.unshift({ handle: item.handle, folder: item.folder, file: TS.STATUS, posts: item.noted, checked: item.checked, parents: item.parents });
         if (item.posts) await write('savedAt', Date.now());
     } else if (error !== 'USER_CANCELED' && (item.tries || 0) + 1 < TRIES) {
         d.queue.push({ ...item, tries: (item.tries || 0) + 1 });
@@ -256,6 +258,8 @@ const answers = {
         const plan = everything ? { fresh: list, there: [], fixes: [], files: [] } : TS.planSave(account.notes, list, handle, isKnown);
         const files = [...new Map([...TS.filesOf(plan.fresh), ...plan.files].map((f) => [f.file, f])).values()];
         const checkedOf = (ids) => Object.fromEntries(ids.filter((id) => id in checked).map((id) => [id, checked[id]]));
+        const answered = new Map(list.flat().filter(({ post }) => post.replyTo).map(({ post }) => [post.id, post.replyTo]));
+        const parentsOf = (ids) => Object.fromEntries(ids.filter((id) => answered.has(id)).map((id) => [id, answered.get(id)]));
         const d = await read('downloads', emptyDownloads());
         if (!d.queue.length && !Object.keys(d.active).length) Object.assign(d, { failed: [], done: 0 });
         const have = new Set(account.files);
@@ -265,13 +269,14 @@ const answers = {
             .filter((f) => !have.has(f.name) && !coming.some((c) => same(c, f)));
         if (plan.fresh.length) {
             const ids = plan.fresh.flat().map(({ post }) => post.id);
-            d.queue.push({ handle, folder, note: TS.writeNote(plan.fresh), file: name, noted: ids, checked: checkedOf(ids) });
+            d.queue.push({ handle, folder, note: TS.writeNote(plan.fresh), file: name, noted: ids, checked: checkedOf(ids), parents: parentsOf(ids) });
         }
         for (const { file, list, add, ids } of plan.fixes) {
-            d.queue.push({ handle, folder, file, fix: { list, add }, noted: ids, checked: checkedOf(ids) });
+            d.queue.push({ handle, folder, file, fix: { list, add }, noted: ids, checked: checkedOf(ids), parents: parentsOf(ids) });
         }
-        const seen = checkedOf(plan.there);
-        if (Object.keys(seen).length) d.queue.push({ handle, folder, file: TS.STATUS, posts: Object.keys(seen), checked: seen });
+        // Also what was learned of posts that need nothing.
+        const news = plan.there.filter((id) => id in checked || answered.has(id) && !(id in account.parents));
+        if (news.length) d.queue.push({ handle, folder, file: TS.STATUS, posts: news, checked: checkedOf(news), parents: parentsOf(news) });
         d.queue.push(...fresh);
         await write('downloads', d);
         await pump();

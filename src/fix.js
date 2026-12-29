@@ -152,8 +152,8 @@ var TS = globalThis.TS || (globalThis.TS = {});
 
     // If X has more replies to a post than the output folder, and showed them when it was last opened.
     function lacksReplies(post, { replies = {}, checked = {} }) {
-        const got = replies[post.id] ?? replies[TS.postKey(post.handle, TS.noteTime(post.at))];
-        return typeof got === 'number' && post.replies > got && post.replies > (checked[post.id] ?? -1);
+        const got = TS.gotOf(replies, post.id, TS.postKey(post.handle, TS.noteTime(post.at)));
+        return !!got && post.replies > got[1] && post.replies > (checked[post.id] ?? -1);
     }
 
     Object.assign(TS, { planSave, fixNote, lacksReplies });

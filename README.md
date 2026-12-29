@@ -30,6 +30,7 @@ It searches for the posts of the account under Top, one month at a time from the
 - **If X asks to slow down**, it waits for as long as X says and a bit more, longer each time. At the fourth time within six hours it pauses.
 - **If X refuses** (error 401 or 403), it pauses at once. Check your account before you resume.
 - **At most 200 pages a day** are opened, for all accounts together. Then it pauses, and you can resume the next day. Change the number under **Options**. Scrolling isn't counted.
+- **History** lists the last 50 runs and what they saved. It is only for reading: clearing it changes nothing about what counts as saved.
 - **Only this page** saves the page that is open: a post with its replies, a search, or a tab of a profile.
 
 None of this rules out that X locks or bans an account, as its terms don't allow scraping without permission.
@@ -78,11 +79,13 @@ Tweets on X that you have get an outline, and a line below that tells of their c
 - **Green**: all comments are saved, or there are none.
 - **Orange**: `Saved, with 2 of 5 comments`. X counts only direct replies.
 - **Green** with `X didn't show more`: X counts more, but didn't show them when the post was opened.
-- **Grey**: saved, but the notes can't tell how many of its comments are.
+- **Grey**: saved, but it can't be told yet how many of its comments are. Open the post, and the comments that X shows settle it. A run over it settles it for good.
 
 A comment without an outline isn't saved. To get what is missing, open the post and click **Only this page**.
 
-Notes from before `scraped.json` don't tell which replies they have, so those are recognized by account and minute. Turn all this off under **Options**.
+An account's replies to its own posts count as comments, so threads work the same way. Notes don't have the ids of replies. They are found by the minute and order of the posts in `scraped.json`, which also keeps what each reply answers. If that fails, the account and minute are used.
+
+Turn all this off under **Options**.
 
 ### Saving in another folder
 

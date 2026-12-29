@@ -31,6 +31,9 @@
   progress { width: 100%; height: 6px; margin-top: 10px; accent-color: #4aa3ee; }
   details { margin-top: 12px; border-top: 1px solid #2f3336; padding-top: 10px; }
   summary { cursor: pointer; color: #9aa0a6; }
+  #runs { max-height: 220px; overflow: auto; margin: 0; padding: 0; list-style: none; }
+  #runs li { margin-top: 10px; }
+  #runs a { color: #6cb8f5; }
   .quick { display: flex; gap: 6px; margin-top: 8px; }
   .quick button { flex: 1; padding: 4px 4px; font-size: 12px; }
   ${TS.calendarStyle}
@@ -51,6 +54,11 @@
     <div class="row"><button class="main" id="start">Start</button><button id="page">Only this page</button></div>
     <p class="bad" id="problem" hidden></p>
     <p class="dim" id="known"></p>
+    <details id="history" open hidden>
+      <summary>History</summary>
+      <ul id="runs"></ul>
+      <button class="plain" id="forget">Clear history</button>
+    </details>
     <details>
       <summary>Options</summary>
       <label class="check"><input type="checkbox" id="mark"><span>Outline tweets on X that I have, and tell how many of their comments</span></label>
@@ -66,7 +74,7 @@
     <p id="status"></p>
     <div class="row">
       <button id="pause">Pause</button><button class="main" id="resume">Resume</button>
-      <button id="save">Save what's there</button><button id="discard">Discard</button><button class="main" id="again">New run</button>
+      <button id="save">Save what's there</button><button id="discard">Discard</button>
     </div>
   </div>
   <div id="downloads" hidden>
@@ -78,12 +86,12 @@
     const $ = (id) => root.getElementById(id);
     const show = (id, on) => { $(id).hidden = !on; };
 
+    const nice = (day) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { dateStyle: 'medium' });
     const touched = new Set();
     let joined = '';
     let newest = '';     // the day of the newest post there is
 
     const calendar = TS.calendar($('calendar'), ({ from, to, waiting }) => {
-        const nice = (day) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { dateStyle: 'medium' });
         const days = Math.round((new Date(`${to}T12:00:00`) - new Date(`${from}T12:00:00`)) / 864e5) + 1;
         $('range').textContent = waiting ? `${nice(from)}. Click the last day, or start for this one only.`
             : `${nice(from)} to ${nice(to)}, ${days} day${days === 1 ? '' : 's'}`;
@@ -183,32 +191,44 @@
         await TS.start(options);
     }
 
+    const many = (n, thing) => `${n} ${thing}${n === 1 ? '' : 's'}`;
+
+    function drawHistory(runs = []) {
+        show('history', runs.length > 0);
+        $('runs').replaceChildren(...runs.map((r) => {
+            const line = (tag, text, className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
+            const what = line('div', `@${r.handle}: `);
+            if (r.page) what.append(Object.assign(line('a', 'one page'), { href: r.page }));
+            else what.append(r.from === r.to ? nice(r.from) : `${nice(r.from)} to ${nice(r.to)}`);
+            const item = line('li', '');
+            item.append(what, line('div', [
+                r.conversations ? `${many(r.conversations, 'new conversation')}.` : '',
+                r.added ? `${many(r.added, 'missing post')} added to ${many(r.notes, 'note')}.` : '',
+                r.files ? `${many(r.files, 'file')}.` : '',
+                r.conversations || r.added || r.files ? '' : 'Nothing was missing.',
+                r.missing ? `${many(r.missing, 'unopened post')} may have more comments on X.` : '',
+                r.unsure ? `${many(r.unsure, 'page')} may have more posts than X loaded.` : ''
+            ].filter(Boolean).join(' ')), line('div', `${new Date(r.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}, ${many(r.count, 'post')} found`, 'dim'));
+            return item;
+        }));
+    }
+
     function draw(job) {
+        if (job?.state === 'done') job = null;      // from earlier versions
         show('setup', !job);
         show('run', !!job);
         if (!job) return;
         const { state, phase, at } = job;
         const all = phase === 'search' ? job.spans.length : phase === 'threads' ? job.threads.length : 0;
-        $('what').textContent = state === 'done' ? `@${job.handle}: finished`
-            : phase === 'search' ? `@${job.handle}: ${job.spans[at].since} to ${at ? job.spans[at - 1].since : job.to} (${at + 1} of ${all})`
+        $('what').textContent = phase === 'search' ? `@${job.handle}: ${job.spans[at].since} to ${at ? job.spans[at - 1].since : job.to} (${at + 1} of ${all})`
                 : phase === 'threads' ? `@${job.handle}: replies of post ${at + 1} of ${all}` : `@${job.handle}: this page`;
-        show('bar', state !== 'done');
         if (all) $('bar').value = at / all; else $('bar').removeAttribute('value');
         $('count').textContent = `${job.count} posts found`;
-        const r = job.result;
-        $('status').textContent = state !== 'done' ? job.status : [
-            r.conversations ? `Saving ${r.conversations} new conversations.` : '',
-            r.added ? `Adding ${r.added} missing posts to ${r.notes} of your notes.` : '',
-            r.files ? `Downloading ${r.files} files.` : '',
-            r.conversations || r.added || r.files ? '' : 'Nothing was missing.',
-            r.missing ? `${r.missing} posts may have more comments on X, as they weren't opened.` : '',
-            job.unsure.length ? `${job.unsure.length} pages may have more posts than X loaded.` : ''
-        ].filter(Boolean).join(' ');
+        $('status').textContent = job.status;
         show('pause', state === 'running');
         show('resume', state === 'paused');
-        show('save', state !== 'done' && job.count > 0);
+        show('save', job.count > 0);
         show('discard', state === 'paused');
-        show('again', state === 'done');
     }
 
     function drawDownloads(d) {
@@ -238,7 +258,7 @@
     $('resume').onclick = run(() => TS.resume());
     $('save').onclick = run(() => TS.saveNow());
     $('discard').onclick = run(() => TS.discard());
-    $('again').onclick = run(() => TS.discard());
+    $('forget').onclick = run(() => chrome.storage.local.remove('history'));
     $('retry').onclick = run(() => TS.ask({ type: 'retry' }));
     $('mark').onchange = run(async () => chrome.storage.local.set({ ui: { ...(await read('ui')), mark: $('mark').checked } }));
     // Keeps what was typed if it can't be used, so that it can be corrected.
@@ -272,12 +292,13 @@
     chrome.storage.onChanged.addListener((changes) => {
         if (changes.job) draw(changes.job.newValue);
         if (changes.downloads) drawDownloads(changes.downloads.newValue);
+        if (changes.history) drawHistory(changes.history.newValue);
         if (changes.ui) drawUi(changes.ui.newValue);
         if (handle && changes.savedAt) loadAccount(handle);
     });
 
     (async () => {
-        const { job, downloads, ui, choices, pageLimit } = await chrome.storage.local.get(['job', 'downloads', 'ui', 'choices', 'pageLimit']);
+        const { job, downloads, ui, choices, pageLimit, history } = await chrome.storage.local.get(['job', 'downloads', 'ui', 'choices', 'pageLimit', 'history']);
         $('pageLimit').value = TS.readLimit(pageLimit);
         if (choices) {
             $('step').value = choices.step;
@@ -285,6 +306,7 @@
             $('new').checked = choices.new;
         }
         draw(job);
+        drawHistory(history);
         drawDownloads(downloads);
         drawUi(ui);
         await loadAccount('');
