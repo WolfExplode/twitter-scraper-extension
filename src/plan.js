@@ -4,34 +4,13 @@
 var TS = globalThis.TS || (globalThis.TS = {});
 
 (() => {
-    const day = (d) => d.toISOString().slice(0, 10);
-    const date = (s) => new Date(`${s}T00:00:00Z`);
-
-    function addMonths(d, n) {
-        const out = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1));
-        const last = new Date(Date.UTC(out.getUTCFullYear(), out.getUTCMonth() + 1, 0)).getUTCDate();
-        out.setUTCDate(Math.min(d.getUTCDate(), last));
-        return out;
-    }
-
-    // Spans from `from` up to and with `to`, newest first. The day `until` isn't in the span itself.
-    function spans(from, to, step) {
-        const start = date(from);
-        const end = date(to);
-        end.setUTCDate(end.getUTCDate() + 1);
-        if (!(start < end)) return [];
-        const out = [];
-        let until = end;
-        for (let n = 1; until > start; n++) {
-            const since = step === 'week' ? new Date(end - n * 7 * 864e5) : addMonths(end, step === 'quarter' ? -3 * n : -n);
-            const cut = since < start ? start : since;
-            out.push({ since: day(cut), until: day(until) });
-            until = cut;
-        }
-        return out;
-    }
-
     const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    function dayAfter(day) {
+        const d = new Date(`${day}T12:00:00`);
+        d.setDate(d.getDate() + 1);
+        return localDay(d);
+    }
 
     // When a post was made, which its id tells since November 2010.
     const timeOfPost = (id) => Number(BigInt(id) >> 22n) + 1288834974657;
@@ -43,6 +22,15 @@ var TS = globalThis.TS || (globalThis.TS = {});
     // Top gives the posts that a reply answers as well, which Latest leaves out.
     function searchUrl(handle, { since, until }) {
         return `https://x.com/search?q=${encodeURIComponent(`(from:${handle}) since_time:${seconds(since)} until_time:${seconds(until)}`)}&src=typed_query&f=top`;
+    }
+
+    // The days that such a search is for, or null.
+    function daysOf(href) {
+        const q = new URL(href).searchParams.get('q') || '';
+        const time = (name) => Number(q.match(new RegExp(`\\b${name}:(\\d{1,10})\\b`))?.[1]) * 1000;
+        const since = time('since_time');
+        const until = time('until_time');
+        return since < until ? { from: localDay(new Date(since)), to: localDay(new Date(until - 1)) } : null;
     }
 
     const NOT_NAMES = new Set(['home', 'explore', 'search', 'notifications', 'messages', 'settings', 'compose', 'i', 'login', 'tos', 'privacy', 'jobs', 'hashtag', 'intent']);
@@ -76,5 +64,5 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return String(s).replace(/[<>:"/\\|?*\u0000-\u001f\u200b-\u200f\u202a-\u202e]/g, '_').replace(/\s+/g, ' ').trim().replace(/^[.~]+|[. ]+$/g, '').slice(0, 100);
     }
 
-    Object.assign(TS, { spans, localDay, timeOfPost, dayOfPost, searchUrl, handleOf, openThreads, folderName });
+    Object.assign(TS, { localDay, dayAfter, timeOfPost, dayOfPost, searchUrl, daysOf, handleOf, openThreads, folderName });
 })();

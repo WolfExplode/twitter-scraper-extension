@@ -24,7 +24,9 @@ TS.calendarStyle = `
   .cal .grid button.has::after { content: ''; position: absolute; left: 50%; bottom: 3px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #10b981; }
 `;
 
-TS.calendar = (box, onChange) => {
+// onMonth is told if the month that is shown is still to come. onChange gets what to give to restore() later,
+// each time that the user chooses days or another month.
+TS.calendar = (box, onMonth, onChange) => {
     const two = (n) => String(n).padStart(2, '0');
     const today = () => TS.localDay(new Date());
     const parts = (day) => day.split('-').map(Number);
@@ -110,6 +112,7 @@ TS.calendar = (box, onChange) => {
         if (choosingMonth) drawMonths(); else drawDays();
         drawRange();
         if (focused) grid.querySelector(`[data-value="${focused}"]`)?.focus();
+        onMonth(`${year}-${two(month)}-01` > today());
     }
 
     function set(a, b) {
@@ -117,7 +120,8 @@ TS.calendar = (box, onChange) => {
         if (to > today()) to = today();
         drawRange();
     }
-    const changed = () => onChange({ from, to, waiting: !!anchor });
+
+    const changed = () => onChange({ from, to, shown: `${year}-${two(month)}` });
 
     function click(day) {
         if (anchor) { set(anchor, day); anchor = ''; } else { set(day, day); anchor = day; }
@@ -153,6 +157,7 @@ TS.calendar = (box, onChange) => {
             [year, month] = parts(value);
             choosingMonth = false;
             draw();
+            changed();
         } else if (e.detail === 0) click(value);
     });
     title.addEventListener('click', () => { choosingMonth = !choosingMonth; draw(); });
@@ -162,13 +167,14 @@ TS.calendar = (box, onChange) => {
         if (choosingMonth) year += step;
         else [year, month] = parts(TS.localDay(new Date(year, month - 1 + step, 1)));
         draw();
+        changed();
     });
     draw();
 
     return {
         get: () => ({ from, to }),
-        set(a, b) { anchor = ''; set(a, b); changed(); },
-        wholeMonth() { this.set(`${year}-${two(month)}-01`, TS.localDay(new Date(year, month, 0))); },
+        restore(saved) { ({ from, to } = saved); [year, month] = parts(saved.shown); draw(); },
+        wholeMonth() { anchor = ''; set(`${year}-${two(month)}-01`, TS.localDay(new Date(year, month, 0))); changed(); },
         mark(days) { saved = days; draw(); }
     };
 };

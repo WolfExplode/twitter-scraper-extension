@@ -2,7 +2,6 @@
 
 (() => {
     const read = async (key) => (await chrome.storage.local.get(key))[key];
-    const today = () => TS.localDay(new Date());
 
     const host = document.createElement('div');
     const root = host.attachShadow({ mode: 'open' });
@@ -16,7 +15,7 @@
   h1 { margin: 0; font-size: 14px; font-weight: 600; }
   label { display: block; margin-top: 10px; color: #9aa0a6; }
   label.check { display: flex; gap: 8px; align-items: flex-start; color: #e7e9ea; }
-  input:not([type=checkbox]), select { width: 100%; margin-top: 3px; padding: 6px 8px; color: #e7e9ea; background: #000; border: 1px solid #3a3f44; border-radius: 6px; }
+  input:not([type=checkbox]) { width: 100%; margin-top: 3px; padding: 6px 8px; color: #e7e9ea; background: #000; border: 1px solid #3a3f44; border-radius: 6px; }
   button { padding: 7px 12px; color: #e7e9ea; background: #2a2e33; border: 1px solid #3a3f44; border-radius: 6px; cursor: pointer; }
   button:hover { background: #363b41; }
   button.main { background: #1d6fb8; border-color: #1d6fb8; font-weight: 600; }
@@ -36,6 +35,7 @@
   #runs a { color: #6cb8f5; }
   .quick { display: flex; gap: 6px; margin-top: 8px; }
   .quick button { flex: 1; padding: 4px 4px; font-size: 12px; }
+  .quick button:disabled, .row button:disabled { opacity: .5; cursor: default; }
   ${TS.calendarStyle}
   .pill { border-radius: 99px; background: #16181c; box-shadow: 0 2px 10px #0008; }
 </style>
@@ -45,15 +45,12 @@
   <div id="setup">
     <label>Account<input id="handle" placeholder="username" autocomplete="off" spellcheck="false"></label>
     <div id="calendar"></div>
-    <p id="range" aria-live="polite"></p>
-    <div class="quick"><button id="all">All</button><button id="month">Whole month</button><button id="newer">Since newest</button></div>
-    <label>Search one<select id="step"><option value="week">week at a time</option><option value="month" selected>month at a time</option><option value="quarter">quarter at a time</option></select></label>
-    <label>Folder of this account<input id="folder" autocomplete="off" spellcheck="false"></label>
+    <div class="quick"><button id="month">Whole month</button></div>
     <label class="check"><input type="checkbox" id="threads" checked><span>Open posts to get all replies <span class="dim">(slower)</span></span></label>
     <label class="check"><input type="checkbox" id="new" checked><span>Only what's missing <span class="dim">(adds missing comments to my notes)</span></span></label>
-    <div class="row"><button class="main" id="start">Start</button><button id="page">Only this page</button></div>
+    <div class="row"><button class="main" id="start">Start</button><button id="search">Search on X</button></div>
     <p class="bad" id="problem" hidden></p>
-    <p class="dim" id="known"></p>
+    <p class="bad" id="unread" hidden></p>
     <details id="history" open hidden>
       <summary>History</summary>
       <ul id="runs"></ul>
@@ -63,6 +60,7 @@
       <summary>Options</summary>
       <label class="check"><input type="checkbox" id="mark"><span>Outline tweets on X that I have, and tell how many of their comments</span></label>
       <label>Most pages to open a day<input id="pageLimit" type="number" min="1" step="1"></label>
+      <label>Folder of this account<input id="folder" autocomplete="off" spellcheck="false"></label>
       <label>Folder to save in<input id="output" autocomplete="off" spellcheck="false" placeholder="D:\\Archive\\twitter"></label>
       <p class="bad" id="outputProblem" hidden></p>
     </details>
@@ -88,15 +86,9 @@
 
     const nice = (day) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { dateStyle: 'medium' });
     const touched = new Set();
-    let joined = '';
-    let newest = '';     // the day of the newest post there is
 
-    const calendar = TS.calendar($('calendar'), ({ from, to, waiting }) => {
-        const days = Math.round((new Date(`${to}T12:00:00`) - new Date(`${from}T12:00:00`)) / 864e5) + 1;
-        $('range').textContent = waiting ? `${nice(from)}. Click the last day, or start for this one only.`
-            : `${nice(from)} to ${nice(to)}, ${days} day${days === 1 ? '' : 's'}`;
-    });
-    const pickAll = () => calendar.set(joined || '2006-03-21', today());
+    const calendar = TS.calendar($('calendar'), (future) => { $('month').disabled = future; },
+        (days) => chrome.storage.local.set({ days }));
     let handle = null;
     let there = null;     // what the output folder has of the account
 
@@ -104,34 +96,26 @@
         handle = name;
         there = null;
         if (!touched.has('folder')) $('folder').value = '';
-        $('known').textContent = '';
-        newest = '';
-        $('newer').disabled = true;
+        show('unread', false);
         calendar.mark(new Map());
         if (!name) return;
-        let text;
         try {
             const found = await TS.ask({ type: 'look', handle: name });
             if (handle !== name) return;
             there = found;
             const ids = [...found.posts, ...found.old];
-            const posts = ids.length;
             const days = new Map();
             for (const id of ids) {
                 const day = TS.dayOfPost(id);
                 days.set(day, (days.get(day) || 0) + 1);
-                if (day > newest) newest = day;
             }
             calendar.mark(days);
-            $('newer').disabled = !newest;
-            text = posts || found.files.length ? `You have ${posts} posts and ${found.files.length} files of @${name}.` : `You have nothing of @${name} yet.`;
-            $('known').title = `${found.root}/${found.folder}`.replace(/\//g, '\\');
         } catch (e) {
             if (handle !== name) return;
             there = {};
-            text = `${e.message}.`;
+            $('unread').textContent = `${e.message}.`;
+            show('unread', true);
         }
-        $('known').textContent = text;
         fill();
     }
 
@@ -149,12 +133,6 @@
             const onProfile = TS.handleOf(location.href).toLowerCase() === handle.toLowerCase();
             $('folder').value = there.folder || (onProfile && title && !title.startsWith('@') ? TS.folderName(`${title} (@${handle})`) : '');
         }
-        const text = document.querySelector('[data-testid="UserJoinDate"]')?.innerText.match(/(\w+ \d{4})$/)?.[1];
-        const d = text ? new Date(`1 ${text}`) : null;
-        if (d && !isNaN(d) && TS.localDay(d) !== joined) {
-            joined = TS.localDay(d);
-            if (!touched.has('range')) pickAll();
-        }
     }
 
     function follow() {
@@ -162,7 +140,6 @@
         const here = TS.handleOf(location.href);
         if (here && here !== handle) {
             $('handle').value = here;
-            joined = '';
             loadAccount(here);
         } else fill();
     }
@@ -172,22 +149,41 @@
         show('problem', !!text);
     }
 
-    async function start(page) {
+    function account() {
         const name = $('handle').value.trim().replace(/^@/, '');
-        if (!/^\w{1,15}$/.test(name)) return problem('Enter a username of letters, digits and _.');
+        const ok = /^\w{1,15}$/.test(name);
+        problem(ok ? '' : 'Enter a username of letters, digits and _.');
+        return ok ? name : '';
+    }
+
+    const span = ({ from, to }) => ({ since: from, until: TS.dayAfter(to) });
+
+    // Only opens the search, for all selected days at once.
+    function search() {
+        const name = account();
+        if (!name) return;
+        const days = calendar.get();
+        if (!days.from) return problem('Choose days in the calendar first.');
+        location.assign(TS.searchUrl(name, span(days)));
+    }
+
+    // Goes through the page that is open.
+    async function start() {
+        const name = account();
+        if (!name) return;
         const options = {
             handle: name,
             folder: TS.folderName($('folder').value) || `@${name}`,
             withThreads: $('threads').checked,
             everything: !$('new').checked
         };
-        if (page) Object.assign(options, { phase: 'page', page: location.href });
-        else {
-            const { from, to } = calendar.get();
-            Object.assign(options, { phase: 'search', spans: TS.spans(from, to, $('step').value), from, to });
-        }
-        problem('');
-        await chrome.storage.local.set({ choices: { step: $('step').value, threads: $('threads').checked, new: $('new').checked } });
+        const query = (href) => new URL(href).searchParams.get('q');
+        const days = TS.daysOf(location.href);
+        // A search for days of the account has them in the name of its note.
+        if (days && query(TS.searchUrl(name, span(days))) === query(location.href)) {
+            Object.assign(options, { phase: 'search', spans: [span(days)], ...days });
+        } else Object.assign(options, { phase: 'page', page: location.href });
+        await chrome.storage.local.set({ choices: { threads: $('threads').checked, new: $('new').checked } });
         await TS.start(options);
     }
 
@@ -252,8 +248,8 @@
     const small = (on) => async () => chrome.storage.local.set({ ui: { ...(await read('ui')), small: on } });
     $('close').onclick = small(true);
     $('open').onclick = small(false);
-    $('start').onclick = run(() => start(false));
-    $('page').onclick = run(() => start(true));
+    $('start').onclick = run(start);
+    $('search').onclick = run(search);
     $('pause').onclick = run(() => TS.pause());
     $('resume').onclick = run(() => TS.resume());
     $('save').onclick = run(() => TS.saveNow());
@@ -278,12 +274,7 @@
         const pageLimit = $('pageLimit').value = TS.readLimit($('pageLimit').value);
         return chrome.storage.local.set({ pageLimit });
     });
-    $('all').onclick = () => { touched.delete('range'); pickAll(); };
-    $('month').onclick = () => { touched.add('range'); calendar.wholeMonth(); };
-    $('newer').onclick = () => { touched.add('range'); calendar.set(newest, today()); };
-    $('calendar').addEventListener('pointerdown', (e) => { if (e.target.closest('.days button')) touched.add('range'); });
-    $('calendar').addEventListener('keydown', (e) => { if (e.target.closest('.days button')) touched.add('range'); });
-    pickAll();
+    $('month').onclick = () => calendar.wholeMonth();
     for (const id of ['handle', 'folder']) $(id).addEventListener('input', () => touched.add(id));
     $('handle').addEventListener('change', () => loadAccount($('handle').value.trim().replace(/^@/, '')));
     // X listens to keys everywhere, so typing here would trigger its shortcuts.
@@ -298,10 +289,10 @@
     });
 
     (async () => {
-        const { job, downloads, ui, choices, pageLimit, history } = await chrome.storage.local.get(['job', 'downloads', 'ui', 'choices', 'pageLimit', 'history']);
+        const { job, downloads, ui, choices, pageLimit, history, days } = await chrome.storage.local.get(['job', 'downloads', 'ui', 'choices', 'pageLimit', 'history', 'days']);
+        if (days) calendar.restore(days);
         $('pageLimit').value = TS.readLimit(pageLimit);
         if (choices) {
-            $('step').value = choices.step;
             $('threads').checked = choices.threads;
             $('new').checked = choices.new;
         }

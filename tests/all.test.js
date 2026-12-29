@@ -95,16 +95,9 @@ test('writes polls and quotes', () => {
     assert.match(note, /Poll: 3 votes · Final results\n- A — 33\.3%\n- B — 66\.7%\n> \[!Quote\]-\n> .*\*\*@you\*\* .*status\/1\)\n> old\n/);
 });
 
-test('splits dates without gaps, newest first', () => {
-    assert.deepEqual(TS.spans('2025-08-10', '2025-10-31', 'month'), [
-        { since: '2025-10-01', until: '2025-11-01' }, { since: '2025-09-01', until: '2025-10-01' }, { since: '2025-08-10', until: '2025-09-01' }]);
-    for (const step of ['week', 'month', 'quarter']) {
-        const s = TS.spans('2020-06-10', '2026-12-31', step);
-        assert.equal(s[0].until, '2027-01-01');
-        assert.equal(s.at(-1).since, '2020-06-10');
-        for (let i = 1; i < s.length; i++) assert.equal(s[i].until, s[i - 1].since);
-    }
-    assert.deepEqual(TS.spans('2025-02-02', '2025-01-01', 'month'), []);
+test('knows the day after', () => {
+    assert.equal(TS.dayAfter('2026-12-31'), '2027-01-01');
+    assert.equal(TS.dayAfter('2028-02-28'), '2028-02-29');
 });
 
 test('finds the account of a page', () => {
@@ -300,4 +293,10 @@ test('tells posts of a thread apart that were posted in the same minute', () => 
     const parents = { [ids[1]]: ids[0], [ids[2]]: ids[1], [ids[3]]: ids[2] };
     assert.deepEqual(got(four, ids, parents), [[0, [1, 1]], [1, [1, 1]], [2, [1, 1]], [3, [0, 0]]]);
     assert.deepEqual(TS.readParents(TS.writeStatus('me', ids, {}, parents)), parents);
+});
+
+test('reads the days back from the search that it opens', () => {
+    assert.deepEqual(TS.daysOf(TS.searchUrl('me', { since: '2026-11-01', until: '2026-12-01' })), { from: '2026-11-01', to: '2026-11-30' });
+    assert.equal(TS.daysOf('https://x.com/me'), null);
+    assert.equal(TS.daysOf('https://x.com/search?q=from%3Ame'), null);
 });

@@ -15,13 +15,16 @@ Sign in to X first, as search doesn't work without.
 
 ## Use
 
-Open an account's profile. The panel fills in the account and a folder name. Choose the days in the calendar and click **Start**.
+Open an account's profile. The panel fills in the account, and a folder name under **Options**. Choose the days in the calendar, click **Search on X**, and then **Start**.
 
 - Click the first and the last day, or drag over them. Click the month's name to go to another month or year.
-- **All** is from when the account joined, and **Since newest** from the newest post that you have. A green dot is a day that you have posts of.
+- The days stay as you chose them, also on other pages and for other accounts. A green dot is a day that you have posts of.
+- **Whole month** selects the month that the calendar shows.
+- **Search on X** only opens X's search for the selected days, and saves nothing.
+- **Start** saves whatever is on the page that is open: a search, a post with its replies, or a tab of a profile. It doesn't look at the calendar.
 - Days are in your own time zone, like the dates that X shows.
 
-It searches for the posts of the account under Top, one month at a time from the newest, and scrolls each to its end. It gives X exact times, as its `since:` and `until:` go hours past their dates. Top also gives the posts that the account replied to, which Latest leaves out. With **Open posts to get all replies**, it then opens each post that has more replies than were found.
+The search is for the posts of the account under Top, and a run scrolls it to its end. For a long time, search a month or so at once, as each search is one long scroll. It gives X exact times, as its `since:` and `until:` go hours past their dates. Top also gives the posts that the account replied to, which Latest leaves out. With **Open posts to get all replies**, it then opens each post that has more replies than were found.
 
 - **Keep the tab visible.** X stops loading in a hidden tab, so the run waits until you are back. A window of its own works well.
 - **Pause, close or restart** whenever you like. The run is kept, and **Resume** works in any X tab.
@@ -31,7 +34,6 @@ It searches for the posts of the account under Top, one month at a time from the
 - **If X refuses** (error 401 or 403), it pauses at once. Check your account before you resume.
 - **At most 200 pages a day** are opened, for all accounts together. Then it pauses, and you can resume the next day. Change the number under **Options**. Scrolling isn't counted.
 - **History** lists the last 50 runs and what they saved. It is only for reading: clearing it changes nothing about what counts as saved.
-- **Only this page** saves the page that is open: a post with its replies, a search, or a tab of a profile.
 
 None of this rules out that X locks or bans an account, as its terms don't allow scraping without permission.
 
@@ -68,7 +70,7 @@ With **Only what's missing**, a run saves new conversations in a note of its own
 - Missing comments are added to the note that has the post, below what they answer. Nothing in a note is ever removed or reworded, so your edits and translations stay. Added comments are in their original language.
 - Photos and videos that a note shows but that aren't in the folder are downloaded again.
 
-To complete one post, open it and click **Only this page**. To complete an account, choose the days and click **Start**. Don't edit a note while a run is saving to it.
+To complete one post, open it and click **Start**. To complete an account, search for the days and click **Start**. Don't edit a note while a run is saving to it.
 
 A comment counts as there if the note has one of that account and minute, as notes have no links for comments. Text that is wrong or missing within a post isn't repaired. Notes over about 1.4 MB can't be changed, as the browser can't save them.
 
@@ -81,7 +83,7 @@ Tweets on X that you have get an outline, and a line below that tells of their c
 - **Green** with `X didn't show more`: X counts more, but didn't show them when the post was opened.
 - **Grey**: saved, but it can't be told yet how many of its comments are. Open the post, and the comments that X shows settle it. A run over it settles it for good.
 
-A comment without an outline isn't saved. To get what is missing, open the post and click **Only this page**.
+A comment without an outline isn't saved. To get what is missing, open the post and click **Start**.
 
 An account's replies to its own posts count as comments, so threads work the same way. Notes don't have the ids of replies. They are found by the minute and order of the posts in `scraped.json`, which also keeps what each reply answers. If that fails, the account and minute are used.
 
