@@ -30,8 +30,10 @@ def extract_tweets_from_content(content: str, source_file: str) -> Iterator[Twee
 
     # Pattern matches entire top-level tweet blocks including nested replies
     # Captures: 1=full block, 2=username, 3=timestamp str, 4=URL, 5=remaining content
+    # Only top-level tweets have a link behind their date, so replies after a quote don't end a block
+    header = r'^!\[(?:\|?\d*\]\([^)]+\)|\[[^]|]+\|\d+\]\])\s*\*\*@([A-Za-z0-9_\\]+)\*\*\s*\[([^\]]+)\]\((https?://(?:x\.com|twitter\.com)/[^?)\s]+)[^)]*\)'
     top_level_pattern = re.compile(
-        r'^(\s*!\[(?:\|?\d*\]\([^)]+\)|\[[^]|]+\|\d+\]\])\s*\*\*@([A-Za-z0-9_]+)\*\*\s*\[([^\]]+)\]\((https?://(?:x\.com|twitter\.com)/[^?]+)[^)]*\)(.*?))(?=^!\[(?:\|?\d*\]\(|\[[^]|]+\|\d+\]\])\s*\*\*@[^\*]+\*\*\s*\[|\Z)',
+        r'(' + header + r'.*?)(?=' + re.sub(r'\((?!\?)', '(?:', header.replace(r'\(', '\0')).replace('\0', r'\(') + r'|\Z)',
         re.MULTILINE | re.DOTALL
     )
 
@@ -59,8 +61,8 @@ def get_username_from_file(filename: str) -> Optional[str]:
     try:
         with open(filename, 'r', encoding='utf-8') as f:
             first_line = f.readline()
-            if m := re.search(r'\*\*@([A-Za-z0-9_]{1,15})\*\*', first_line):
-                return m.group(1)
+            if m := re.search(r'\*\*@([A-Za-z0-9_\\]{1,30})\*\*', first_line):
+                return m.group(1).replace('\\', '')
     except:
         pass
 
@@ -80,20 +82,9 @@ def load_merged(path: Path) -> Tuple[List[Tweet], Set[str]]:
         tweets = []
         urls = set()
 
-        # Parse each tweet block in the merged file
-        for block in re.split(r'\n---+\n', content):
-            block = block.strip()
-            if not block or block.startswith('# '):
-                continue
-
-            if src_match := re.match(r'^<!-- Source: (.+?) -->', block, re.MULTILINE):
-                source = src_match.group(1)
-                tweet_content = re.sub(r'^<!-- Source: .+? -->\n?', '', block, count=1).strip()
-
-                for tweet in extract_tweets_from_content(tweet_content, source):
-                    tweets.append(tweet)
-                    urls.add(tweet.url)
-                    break  # Only need the first tweet from each block
+        for tweet in extract_tweets_from_content(content, path.name):
+            tweets.append(tweet)
+            urls.add(tweet.url)
 
         return tweets, urls
 

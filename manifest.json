@@ -1,26 +1,24 @@
 {
   "manifest_version": 3,
   "name": "Twitter Scraper",
-  "version": "1.0.0",
-  "description": "Scrapes Twitter profiles and exports to Obsidian markdown",
-  "host_permissions": ["https://*.twitter.com/*", "https://*.x.com/*"],
+  "version": "2.0.0",
+  "description": "Saves a Twitter/X account's posts, conversations, photos, videos and voice posts as Obsidian notes.",
+  "minimum_chrome_version": "111",
+  "permissions": ["downloads", "storage", "unlimitedStorage"],
+  "host_permissions": ["https://x.com/*", "https://twitter.com/*"],
+  "background": { "service_worker": "src/background.js" },
+  "action": { "default_title": "Show or hide the scraper panel" },
   "content_scripts": [
     {
-      "matches": [
-        "https://*.twitter.com/*/with_replies",
-        "https://*.x.com/*/with_replies",
-        "https://*.twitter.com/*/status/*",
-        "https://*.twitter.com/i/web/status/*",
-        "https://*.x.com/*/status/*",
-        "https://*.x.com/i/web/status/*",
-        "https://*.twitter.com/search*",
-        "https://*.x.com/search*",
-        "https://*.twitter.com/search-advanced*",
-        "https://*.x.com/search-advanced*"
-      ],
-      "js": ["config.js", "storage.js", "search-runner.js", "tweet-parser.js", "scraper.js", "exporter.js", "ui.js", "main.js"],
+      "matches": ["https://x.com/*", "https://twitter.com/*"],
+      "js": ["src/hook.js"],
       "run_at": "document_start",
       "world": "MAIN"
+    },
+    {
+      "matches": ["https://x.com/*", "https://twitter.com/*"],
+      "js": ["src/parse.js", "src/note.js", "src/plan.js", "src/run.js", "src/panel.js"],
+      "run_at": "document_start"
     }
   ]
 }
