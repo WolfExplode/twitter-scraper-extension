@@ -2,7 +2,7 @@
 
 (() => {
     const read = async (key) => (await chrome.storage.local.get(key))[key];
-    const today = () => new Date().toISOString().slice(0, 10);
+    const today = () => TS.localDay(new Date());
 
     const host = document.createElement('div');
     const root = host.attachShadow({ mode: 'open' });
@@ -17,7 +17,6 @@
   label { display: block; margin-top: 10px; color: #9aa0a6; }
   label.check { display: flex; gap: 8px; align-items: flex-start; color: #e7e9ea; }
   input:not([type=checkbox]), select { width: 100%; margin-top: 3px; padding: 6px 8px; color: #e7e9ea; background: #000; border: 1px solid #3a3f44; border-radius: 6px; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   button { padding: 7px 12px; color: #e7e9ea; background: #2a2e33; border: 1px solid #3a3f44; border-radius: 6px; cursor: pointer; }
   button:hover { background: #363b41; }
   button.main { background: #1d6fb8; border-color: #1d6fb8; font-weight: 600; }
@@ -32,6 +31,9 @@
   progress { width: 100%; height: 6px; margin-top: 10px; accent-color: #4aa3ee; }
   details { margin-top: 12px; border-top: 1px solid #2f3336; padding-top: 10px; }
   summary { cursor: pointer; color: #9aa0a6; }
+  .quick { display: flex; gap: 6px; margin-top: 8px; }
+  .quick button { flex: 1; padding: 4px 4px; font-size: 12px; }
+  ${TS.calendarStyle}
   .pill { border-radius: 99px; background: #16181c; box-shadow: 0 2px 10px #0008; }
 </style>
 <button class="pill" id="open" hidden>Scraper</button>
@@ -39,22 +41,21 @@
   <header><h1>Twitter Scraper</h1><button class="plain" id="close" aria-label="Minimize">Minimize</button></header>
   <div id="setup">
     <label>Account<input id="handle" placeholder="username" autocomplete="off" spellcheck="false"></label>
-    <div class="two">
-      <label>From<input id="from" type="date"></label>
-      <label>To<input id="to" type="date"></label>
-    </div>
+    <div id="calendar"></div>
+    <p id="range" aria-live="polite"></p>
+    <div class="quick"><button id="all">All</button><button id="month">Whole month</button><button id="newer">Since newest</button></div>
     <label>Search one<select id="step"><option value="week">week at a time</option><option value="month" selected>month at a time</option><option value="quarter">quarter at a time</option></select></label>
-    <label>Save in Downloads\\twitter\\<input id="folder" autocomplete="off" spellcheck="false"></label>
+    <label>Folder of this account<input id="folder" autocomplete="off" spellcheck="false"></label>
     <label class="check"><input type="checkbox" id="threads" checked><span>Open posts to get all replies <span class="dim">(slower)</span></span></label>
     <label class="check"><input type="checkbox" id="new" checked><span>Only what I don't have yet</span></label>
     <div class="row"><button class="main" id="start">Start</button><button id="page">Only this page</button></div>
     <p class="bad" id="problem" hidden></p>
+    <p class="dim" id="known"></p>
     <details>
-      <summary>What I already have</summary>
-      <p class="dim" id="known"></p>
-      <div class="row"><button id="learn">Read a folder…</button><button id="forget">Forget</button></div>
-      <p class="dim">Pick this account's folder, and what is in it won't be saved again. New files then go into a folder of that name. Your browser calls it an upload, but nothing leaves your PC.</p>
-      <input id="files" type="file" webkitdirectory multiple hidden>
+      <summary>Options</summary>
+      <label class="check"><input type="checkbox" id="mark"><span>Outline tweets on X that I have</span></label>
+      <label>Folder to save in<input id="output" autocomplete="off" spellcheck="false" placeholder="D:\\Archive\\twitter"></label>
+      <p class="bad" id="outputProblem" hidden></p>
     </details>
   </div>
   <div id="run" hidden>
@@ -77,16 +78,51 @@
     const show = (id, on) => { $(id).hidden = !on; };
 
     const touched = new Set();
+    let joined = '';
+    let newest = '';     // the day of the newest post there is
+
+    const calendar = TS.calendar($('calendar'), ({ from, to, waiting }) => {
+        const nice = (day) => new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { dateStyle: 'medium' });
+        const days = Math.round((new Date(`${to}T12:00:00`) - new Date(`${from}T12:00:00`)) / 864e5) + 1;
+        $('range').textContent = waiting ? `${nice(from)}. Click the last day, or start for this one only.`
+            : `${nice(from)} to ${nice(to)}, ${days} day${days === 1 ? '' : 's'}`;
+    });
+    const pickAll = () => calendar.set(joined || '2006-03-21', today());
     let handle = null;
-    let account = null;
+    let there = null;     // what the output folder has of the account
 
     async function loadAccount(name) {
         handle = name;
-        account = name ? await read(`account:${name.toLowerCase()}`) : null;
-        const files = Object.keys(account?.files || {}).length;
-        const known = Object.keys(account?.posts || {}).length + Object.keys(account?.old || {}).length;
-        $('known').textContent = !name ? 'Enter an account first.' : files || known ? `@${name}: ${known} posts and ${files} files.` : `Nothing yet for @${name}.`;
+        there = null;
         if (!touched.has('folder')) $('folder').value = '';
+        $('known').textContent = '';
+        newest = '';
+        $('newer').disabled = true;
+        calendar.mark(new Map());
+        if (!name) return;
+        let text;
+        try {
+            const found = await TS.ask({ type: 'look', handle: name });
+            if (handle !== name) return;
+            there = found;
+            const ids = [...found.posts, ...found.old];
+            const posts = ids.length;
+            const days = new Map();
+            for (const id of ids) {
+                const day = TS.dayOfPost(id);
+                days.set(day, (days.get(day) || 0) + 1);
+                if (day > newest) newest = day;
+            }
+            calendar.mark(days);
+            $('newer').disabled = !newest;
+            text = posts || found.files.length ? `You have ${posts} posts and ${found.files.length} files of @${name}.` : `You have nothing of @${name} yet.`;
+            $('known').title = `${found.root}/${found.folder}`.replace(/\//g, '\\');
+        } catch (e) {
+            if (handle !== name) return;
+            there = {};
+            text = `${e.message}.`;
+        }
+        $('known').textContent = text;
         fill();
     }
 
@@ -99,17 +135,17 @@
 
     // Fills in what the page tells, but never over what was typed.
     function fill() {
-        if (!touched.has('folder') && !$('folder').value && handle) {
+        if (!touched.has('folder') && !$('folder').value && handle && there) {
             const title = nameOnPage();
             const onProfile = TS.handleOf(location.href).toLowerCase() === handle.toLowerCase();
-            $('folder').value = account?.folder || (onProfile && title && !title.startsWith('@') ? TS.folderName(`${title} (@${handle})`) : '');
+            $('folder').value = there.folder || (onProfile && title && !title.startsWith('@') ? TS.folderName(`${title} (@${handle})`) : '');
         }
-        if (!touched.has('from')) {
-            const joined = document.querySelector('[data-testid="UserJoinDate"]')?.innerText.match(/(\w+ \d{4})$/)?.[1];
-            const d = joined ? new Date(`1 ${joined} UTC`) : null;
-            if (d && !isNaN(d)) $('from').value = d.toISOString().slice(0, 10);
+        const text = document.querySelector('[data-testid="UserJoinDate"]')?.innerText.match(/(\w+ \d{4})$/)?.[1];
+        const d = text ? new Date(`1 ${text}`) : null;
+        if (d && !isNaN(d) && TS.localDay(d) !== joined) {
+            joined = TS.localDay(d);
+            if (!touched.has('range')) pickAll();
         }
-        if (!touched.has('to')) $('to').value = today();
     }
 
     function follow() {
@@ -117,7 +153,7 @@
         const here = TS.handleOf(location.href);
         if (here && here !== handle) {
             $('handle').value = here;
-            if (!touched.has('from')) $('from').value = '';
+            joined = '';
             loadAccount(here);
         } else fill();
     }
@@ -138,9 +174,8 @@
         };
         if (page) Object.assign(options, { phase: 'page', page: location.href });
         else {
-            const spans = $('from').value && $('to').value ? TS.spans($('from').value, $('to').value, $('step').value) : [];
-            if (!spans.length) return problem('Choose a From date that is before To.');
-            Object.assign(options, { phase: 'search', spans, to: $('to').value });
+            const { from, to } = calendar.get();
+            Object.assign(options, { phase: 'search', spans: TS.spans(from, to, $('step').value), from, to });
         }
         problem('');
         await chrome.storage.local.set({ choices: { step: $('step').value, threads: $('threads').checked, new: $('new').checked } });
@@ -154,7 +189,7 @@
         const { state, phase, at } = job;
         const all = phase === 'search' ? job.spans.length : phase === 'threads' ? job.threads.length : 0;
         $('what').textContent = state === 'done' ? `@${job.handle}: finished`
-            : phase === 'search' ? `@${job.handle}: ${job.spans[at].since} to ${job.spans[at].until} (${at + 1} of ${all})`
+            : phase === 'search' ? `@${job.handle}: ${job.spans[at].since} to ${at ? job.spans[at - 1].since : job.to} (${at + 1} of ${all})`
                 : phase === 'threads' ? `@${job.handle}: replies of post ${at + 1} of ${all}` : `@${job.handle}: this page`;
         show('bar', state !== 'done');
         if (all) $('bar').value = at / all; else $('bar').removeAttribute('value');
@@ -177,7 +212,7 @@
         if (!d) return;
         $('saving').textContent = left ? `Downloading: ${d.done} done, ${left} to go` : `${d.done} files downloaded`;
         show('failed', d.failed.length > 0);
-        $('failed').textContent = d.failed.length ? `${d.failed.length} failed. First: ${d.failed[0].path.split('/').pop()} (${d.failed[0].error})` : '';
+        $('failed').textContent = d.failed.length ? `${d.failed.length} failed. First: ${d.failed[0].file.split('/').pop()} (${d.failed[0].error})` : '';
         show('retryRow', d.failed.length > 0);
     }
 
@@ -185,20 +220,7 @@
         host.style.display = ui.hidden ? 'none' : '';
         show('box', !ui.small);
         show('open', !!ui.small);
-    }
-
-    async function learn(list) {
-        const files = [];
-        const posts = new Set();
-        for (const f of list) {
-            if (/\.(jpe?g|png|webp|gif|mp4|m4a|mov)$/i.test(f.name)) files.push(f.name);
-            // Posts at the left edge, not those that are only quoted.
-            else if (/\.md$/i.test(f.name)) {
-                for (const m of (await f.text()).matchAll(/^(?:!\[[^\n]*?)?\*\*@[^\n]*?\/status\/(\d+)/gm)) posts.add(m[1]);
-            }
-        }
-        const folder = TS.folderName(list[0]?.webkitRelativePath.split('/')[0] || '');
-        await TS.ask({ type: 'learn', handle, folder, files, posts: [...posts] });
+        $('mark').checked = ui.mark !== false;
     }
 
     const run = (work) => () => Promise.resolve(work()).catch((e) => problem(e.message));
@@ -213,10 +235,27 @@
     $('discard').onclick = run(() => TS.discard());
     $('again').onclick = run(() => TS.discard());
     $('retry').onclick = run(() => TS.ask({ type: 'retry' }));
-    $('forget').onclick = run(() => handle && TS.ask({ type: 'forget', handle }));
-    $('learn').onclick = () => handle ? $('files').click() : problem('Enter the account first.');
-    $('files').onchange = run(async () => { await learn([...$('files').files]); $('files').value = ''; });
-    for (const id of ['handle', 'from', 'to', 'folder']) $(id).addEventListener('input', () => touched.add(id));
+    $('mark').onchange = run(async () => chrome.storage.local.set({ ui: { ...(await read('ui')), mark: $('mark').checked } }));
+    // Keeps what was typed if it can't be used, so that it can be corrected.
+    async function output(typed) {
+        let text = '';
+        try {
+            const path = await TS.ask({ type: 'output', typed });
+            $('output').value = $('output').title = path.replace(/\//g, '\\');
+        } catch (e) {
+            text = `${e.message}. Still saving in ${$('output').title}.`;
+        }
+        $('outputProblem').textContent = text;
+        show('outputProblem', !!text);
+    }
+    $('output').onchange = () => output($('output').value);
+    $('all').onclick = () => { touched.delete('range'); pickAll(); };
+    $('month').onclick = () => { touched.add('range'); calendar.wholeMonth(); };
+    $('newer').onclick = () => { touched.add('range'); calendar.set(newest, today()); };
+    $('calendar').addEventListener('pointerdown', (e) => { if (e.target.closest('.days button')) touched.add('range'); });
+    $('calendar').addEventListener('keydown', (e) => { if (e.target.closest('.days button')) touched.add('range'); });
+    pickAll();
+    for (const id of ['handle', 'folder']) $(id).addEventListener('input', () => touched.add(id));
     $('handle').addEventListener('change', () => loadAccount($('handle').value.trim().replace(/^@/, '')));
     // X listens to keys everywhere, so typing here would trigger its shortcuts.
     for (const type of ['keydown', 'keypress', 'keyup']) host.addEventListener(type, (e) => e.stopPropagation());
@@ -225,7 +264,7 @@
         if (changes.job) draw(changes.job.newValue);
         if (changes.downloads) drawDownloads(changes.downloads.newValue);
         if (changes.ui) drawUi(changes.ui.newValue);
-        if (handle && changes[`account:${handle.toLowerCase()}`]) loadAccount(handle);
+        if (handle && changes.savedAt) loadAccount(handle);
     });
 
     (async () => {
@@ -239,6 +278,7 @@
         drawDownloads(downloads);
         drawUi(ui);
         await loadAccount('');
+        output();
         const place = () => document.body.append(host);
         if (document.body) place(); else document.addEventListener('DOMContentLoaded', place, { once: true });
         setInterval(follow, 1000);

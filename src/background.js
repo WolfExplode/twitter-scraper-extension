@@ -1,14 +1,15 @@
 'use strict';
 
-// Downloads files a few at a time, and remembers per account what was saved.
-// Chrome may stop this at any time, so all state is in storage.
+// Downloads files a few at a time, and reads the output folder to tell what is there already.
+// Chrome may stop this at any time, so what is still to do is in storage. What was done is only
+// in the folder itself.
+importScripts('plan.js', 'shelf.js');
+
 const AT_ONCE = 4;
 const TRIES = 3;
 
 const read = async (key, other) => (await chrome.storage.local.get(key))[key] ?? other;
 const write = (key, value) => chrome.storage.local.set({ [key]: value });
-const accountKey = (handle) => `account:${handle.toLowerCase()}`;
-const emptyAccount = () => ({ folder: '', files: {}, posts: {}, old: {} });
 const emptyDownloads = () => ({ queue: [], active: {}, failed: [], done: 0 });
 
 // One change at a time, or two would read the same state and one would be lost.
@@ -19,28 +20,142 @@ function inLine(work) {
     return result;
 }
 
-function noteUrl(text) {
-    const bytes = new TextEncoder().encode(text);
+function dataUrl(bytes, type) {
     let s = '';
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return `data:text/markdown;charset=utf-8;base64,${btoa(s)}`;
+    return `data:${type};base64,${btoa(s)}`;
+}
+const textUrl = (text, type) => dataUrl(new TextEncoder().encode(text), `${type};charset=utf-8`);
+
+// Where the browser saves to. It only tells by saving something.
+async function downloadsFolder() {
+    const known = await read('downloadsFolder', '');
+    if (known) return known;
+    const name = `twitter-scraper-${Date.now()}.txt`;
+    const id = await chrome.downloads.download({ url: 'data:text/plain,Finding%20the%20downloads%20folder', filename: name, saveAs: false });
+    for (let i = 0; i < 100; i++) {
+        const [item] = await chrome.downloads.search({ id });
+        if (item?.state === 'complete') {
+            const folder = item.filename.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
+            await chrome.downloads.removeFile(id).catch(() => {});
+            await chrome.downloads.erase({ id });
+            await write('downloadsFolder', folder);
+            return folder;
+        }
+        if (item?.state === 'interrupted') break;
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new Error('Could not find the downloads folder');
+}
+
+// { name } is a folder in Downloads. { path } is one elsewhere, that LINK in Downloads leads to.
+const LINK = 'twitter-scraper-link';
+const output = () => read('output', { name: 'twitter', path: '' });
+const saveName = async () => { const { name, path } = await output(); return path ? LINK : name; };
+const outputFolder = async () => { const { name, path } = await output(); return path || `${await downloadsFolder()}/${name}`; };
+
+// Has host.ps1 make the link, or make it anew.
+async function linkTo(path) {
+    let answer;
+    try {
+        answer = await chrome.runtime.sendNativeMessage('com.twitter_scraper.link', { downloads: await downloadsFolder(), target: path });
+    } catch (e) {
+        if (!/not found/i.test(e.message)) throw e;
+        throw new Error('To save outside of Downloads, first run install.cmd once. It is in the folder "link" of this extension');
+    }
+    if (answer.error) throw new Error(answer.error);
+    return answer.path.replace(/\\/g, '/').replace(/(?<=[^:])\/$/, '');
+}
+
+async function list(path) {
+    const answer = await fetch(TS.fileUrl(`${path}/`));
+    return TS.readListing(await answer.text());
+}
+const readText = async (path) => (await fetch(TS.fileUrl(path), { cache: 'no-store' })).text();
+
+// The folders of all accounts. None if the output folder isn't there yet.
+async function accountFolders() {
+    if (!await chrome.extension.isAllowedFileSchemeAccess()) {
+        throw new Error('To see what you have, open this extension\'s details in the browser and turn on "Allow access to file URLs"');
+    }
+    const { name, path } = await output();
+    if (path) {
+        const inside = await list(path).catch(() => { throw new Error(`Can't open ${path}`); });
+        return inside.filter((f) => f.folder).map((f) => f.name);
+    }
+    let at = await downloadsFolder();
+    for (const part of name.split('/')) {
+        const inside = await list(at);
+        if (!inside.some((f) => f.folder && f.name.toLowerCase() === part.toLowerCase())) return [];
+        at += `/${part}`;
+    }
+    return (await list(at)).filter((f) => f.folder).map((f) => f.name);
+}
+
+// posts: those in scraped.json. old: those that only a note has, from before there was a scraped.json.
+// files: names of all files, in folders inside as well.
+async function readAccount(folder) {
+    const top = `${await outputFolder()}/${folder}`;
+    const files = [];
+    const old = new Set();
+    let posts = [];
+    const visit = async (path) => {
+        await Promise.all((await list(path)).map(async (f) => {
+            const at = `${path}/${f.name}`;
+            if (f.folder) return visit(at);
+            if (path === top && f.name === TS.STATUS) posts = TS.readStatus(await readText(at));
+            else if (/\.md$/i.test(f.name)) for (const id of TS.noteIds(await readText(at))) old.add(id);
+            else files.push(f.name);
+        }));
+    };
+    await visit(top);
+    for (const id of posts) old.delete(id);
+    return { posts, old: [...old], files };
+}
+
+const nothing = () => ({ posts: [], old: [], files: [] });
+
+async function lookAt(folder) {
+    return (await accountFolders()).some((f) => f.toLowerCase() === folder.toLowerCase()) ? readAccount(folder) : nothing();
+}
+
+const same = (a, b) => a.folder === b.folder && a.file === b.file;
+
+// Voice posts come as video/mp4, and the browser would name them .mp4 whatever is asked for.
+// The notes link to .m4a, so hand them over as the audio that they are.
+async function audioUrl(url) {
+    const answer = await fetch(url);
+    if (!answer.ok) throw new Error(`X answered with error ${answer.status}`);
+    return dataUrl(new Uint8Array(await answer.arrayBuffer()), 'audio/mp4');
+}
+
+async function begin(item) {
+    let url = item.url;
+    if (/\.m4a$/.test(item.file)) url = await audioUrl(item.url);
+    if (item.note) url = textUrl(item.note, 'text/markdown');
+    // Read again right before writing, so that nothing in it gets lost. If it can't be read, this throws.
+    if (item.posts) url = textUrl(TS.writeStatus(item.handle, [...(await lookAt(item.folder)).posts, ...item.posts]), 'application/json');
+    return chrome.downloads.download({
+        url,
+        filename: `${await saveName()}/${item.folder}/${item.file}`,
+        conflictAction: item.posts ? 'overwrite' : 'uniquify',
+        saveAs: false
+    });
 }
 
 async function pump() {
     const d = await read('downloads', emptyDownloads());
     while (Object.keys(d.active).length < AT_ONCE && d.queue.length) {
+        // While one status is being written it can't be read, and the next has to add to it.
+        if (d.queue[0].posts && Object.values(d.active).some((a) => a.posts)) break;
         const item = d.queue.shift();
         try {
-            const id = await chrome.downloads.download({
-                url: item.note ? noteUrl(item.note) : item.url,
-                filename: item.path,
-                conflictAction: 'uniquify',
-                saveAs: false
-            });
-            d.active[id] = item;
+            d.active[await begin(item)] = item;
         } catch (e) {
             d.failed.push({ ...item, error: String(e.message || e) });
         }
+        // Each time, as Chrome may stop this while a voice post is still being fetched.
+        await write('downloads', d);
     }
     await write('downloads', d);
 }
@@ -52,10 +167,13 @@ async function settle(id, state, error) {
     delete d.active[id];
     if (state === 'complete') {
         d.done++;
-        const account = await read(accountKey(item.handle), emptyAccount());
-        if (item.file) account.files[item.file] = 1;
-        for (const post of item.posts || []) account.posts[post] = 1;
-        await write(accountKey(item.handle), account);
+        // The browser may save elsewhere by now.
+        const [saved] = await chrome.downloads.search({ id: Number(id) });
+        const [folder, rest] = (saved?.filename || '').replace(/\\/g, '/').split(`/${await saveName()}/${item.folder}/`);
+        if (rest) await write('downloadsFolder', folder);
+        // Only a note that is there makes its posts saved.
+        if (item.noted) d.queue.unshift({ handle: item.handle, folder: item.folder, file: TS.STATUS, posts: item.noted });
+        if (item.posts) await write('savedAt', Date.now());
     } else if (error !== 'USER_CANCELED' && (item.tries || 0) + 1 < TRIES) {
         d.queue.push({ ...item, tries: (item.tries || 0) + 1 });
     } else {
@@ -85,36 +203,51 @@ const answers = {
     hello: async (_, sender) => sender.tab.id,
 
     async save({ handle, folder, name, note, posts, files }) {
-        const account = await read(accountKey(handle), emptyAccount());
-        account.folder = folder;
-        await write(accountKey(handle), account);
-
+        // Without the link, the browser would make a real folder in its place.
+        const { path } = await output();
+        if (path) await linkTo(path);
+        const { files: there } = await lookAt(folder);
         const d = await read('downloads', emptyDownloads());
-        const idle = !d.queue.length && !Object.keys(d.active).length;
-        if (idle) Object.assign(d, { failed: [], done: 0 });
-        const coming = new Set([...d.queue, ...Object.values(d.active)].map((i) => `${i.handle}/${i.file}`));
-        const fresh = files.filter((f) => !account.files[f.file] && !coming.has(`${handle}/${f.file}`));
-        d.queue.push({ handle, note, posts, path: `twitter/${folder}/${name}` });
-        d.queue.push(...fresh.map((f) => ({ handle, ...f, path: `twitter/${folder}/attachments/${f.file}` })));
+        if (!d.queue.length && !Object.keys(d.active).length) Object.assign(d, { failed: [], done: 0 });
+        const have = new Set(there);
+        const coming = [...d.queue, ...Object.values(d.active)];
+        const fresh = files
+            .map((f) => ({ handle, folder, url: f.url, file: `attachments/${f.file}`, name: f.file }))
+            .filter((f) => !have.has(f.name) && !coming.some((c) => same(c, f)));
+        d.queue.push({ handle, folder, note, file: name, noted: posts }, ...fresh);
         await write('downloads', d);
         await pump();
         return fresh.length;
     },
 
-    // What a folder from before already has.
-    async learn({ handle, folder, files, posts }) {
-        const account = await read(accountKey(handle), emptyAccount());
-        if (folder) account.folder = folder;
-        for (const f of files) account.files[f] = 1;
-        for (const p of posts) account.old[p] = 1;
-        await write(accountKey(handle), account);
+    // Tells the output folder, or changes it to what was typed.
+    async output({ typed }) {
+        if (typed !== undefined) {
+            const d = await read('downloads', emptyDownloads());
+            if (d.queue.length || Object.keys(d.active).length) throw new Error('Wait until the downloads are done');
+            const chosen = TS.readOutput(typed, await downloadsFolder());
+            if (chosen.path) chosen.path = await linkTo(chosen.path);
+            await write('output', chosen);
+            await write('savedAt', Date.now());
+        }
+        return outputFolder();
     },
 
-    async forget({ handle }) {
-        await chrome.storage.local.remove(accountKey(handle));
+    // What the output folder has of an account. `folder` is found by the account if left out.
+    async look({ handle, folder }) {
+        const name = folder || TS.folderFor(handle, await accountFolders());
+        return { root: await outputFolder(), folder: name, ...(name ? await lookAt(name) : nothing()) };
+    },
+
+    // Every post there is, of all accounts.
+    async known() {
+        const all = await Promise.all((await accountFolders()).map((f) => readAccount(f).catch(nothing)));
+        return [...new Set(all.flatMap((a) => [...a.posts, ...a.old]))];
     },
 
     async retry() {
+        const { path } = await output();
+        if (path) await linkTo(path);
         const d = await read('downloads', emptyDownloads());
         d.queue.push(...d.failed.map(({ error, ...item }) => ({ ...item, tries: 0 })));
         d.failed = [];
@@ -128,6 +261,12 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (!answer) return false;
     inLine(() => answer(message, sender)).then((value) => reply({ value }), (e) => reply({ error: String(e.message || e) }));
     return true;
+});
+
+// Earlier versions kept what was saved in here.
+chrome.runtime.onInstalled.addListener(async () => {
+    const all = Object.keys(await chrome.storage.local.get(null));
+    await chrome.storage.local.remove(all.filter((k) => k.startsWith('account:')));
 });
 
 chrome.action.onClicked.addListener(async () => {

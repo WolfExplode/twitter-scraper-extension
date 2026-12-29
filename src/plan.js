@@ -14,7 +14,7 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return out;
     }
 
-    // Spans from `from` up to and with `to`, newest first. X leaves out the day given as `until`.
+    // Spans from `from` up to and with `to`, newest first. The day `until` isn't in the span itself.
     function spans(from, to, step) {
         const start = date(from);
         const end = date(to);
@@ -31,9 +31,17 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return out;
     }
 
+    const localDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    // The day that a post was made, which its id tells since November 2010.
+    const dayOfPost = (id) => localDay(new Date(Number(BigInt(id) >> 22n) + 1288834974657));
+
+    // since: and until: go half a day or more past their dates, so this gives the exact times of local days.
+    const seconds = (day) => new Date(`${day}T00:00:00`) / 1000;
+
     // Top gives the posts that a reply answers as well, which Latest leaves out.
     function searchUrl(handle, { since, until }) {
-        return `https://x.com/search?q=${encodeURIComponent(`(from:${handle}) until:${until} since:${since}`)}&src=typed_query&f=top`;
+        return `https://x.com/search?q=${encodeURIComponent(`(from:${handle}) since_time:${seconds(since)} until_time:${seconds(until)}`)}&src=typed_query&f=top`;
     }
 
     const NOT_NAMES = new Set(['home', 'explore', 'search', 'notifications', 'messages', 'settings', 'compose', 'i', 'login', 'tos', 'privacy', 'jobs', 'hashtag', 'intent']);
@@ -67,5 +75,5 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return String(s).replace(/[<>:"/\\|?*\u0000-\u001f\u200b-\u200f\u202a-\u202e]/g, '_').replace(/\s+/g, ' ').trim().replace(/^[.~]+|[. ]+$/g, '').slice(0, 100);
     }
 
-    Object.assign(TS, { spans, searchUrl, handleOf, openThreads, folderName });
+    Object.assign(TS, { spans, localDay, dayOfPost, searchUrl, handleOf, openThreads, folderName });
 })();

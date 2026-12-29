@@ -8,7 +8,6 @@ var TS = globalThis.TS || (globalThis.TS = {});
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const soon = (from, to) => sleep(from + Math.random() * (to - from));
     const read = async (key) => (await chrome.storage.local.get(key))[key];
-    const accountKey = (handle) => `account:${handle.toLowerCase()}`;
 
     async function ask(message) {
         const { value, error } = await chrome.runtime.sendMessage(message);
@@ -178,21 +177,23 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return go();
     }
 
-    // What an earlier run or a folder from before has.
+    // What the output folder has.
     async function knownPosts() {
-        const account = job.everything ? null : await read(accountKey(job.handle));
-        return new Set(account ? [...Object.keys(account.posts), ...Object.keys(account.old)] : []);
+        if (job.everything) return new Set();
+        const { posts: known, old } = await ask({ type: 'look', handle: job.handle, folder: job.folder });
+        return new Set([...known, ...old]);
     }
 
     async function save() {
         const mine = (p) => p.handle.toLowerCase() === job.handle.toLowerCase();
         let list = TS.conversations([...posts.values()], job.handle);
         if (!job.everything) {
-            const account = await read(accountKey(job.handle));
-            if (account) {
-                list = list.filter((c) => !c.some(({ post }) => account.old[post.id]) &&
-                    c.some(({ post }) => mine(post) && !account.posts[post.id]));
-            }
+            const there = await ask({ type: 'look', handle: job.handle, folder: job.folder });
+            const known = new Set(there.posts);
+            const old = new Set(there.old);
+            // An old note doesn't tell which replies it has, so what is in one counts as complete.
+            list = list.filter((c) => !c.some(({ post }) => old.has(post.id)) &&
+                c.some(({ post }) => mine(post) && !known.has(post.id)));
         }
         if (!list.length) return update({ state: 'done', status: '', count: posts.size, result: { conversations: 0, files: 0 } });
 

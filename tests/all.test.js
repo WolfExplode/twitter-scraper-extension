@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-for (const f of ['parse', 'note', 'plan']) require(`../src/${f}.js`);
+for (const f of ['parse', 'note', 'plan', 'shelf']) require(`../src/${f}.js`);
 const TS = globalThis.TS;
 
 const user = (name) => ({ user_results: { result: { core: { screen_name: name, name }, avatar: { image_url: `https://pbs.twimg.com/profile_images/1/${name}Pic_normal.jpg` } } } });
@@ -132,4 +132,50 @@ test('opens a reply of the account that someone answered, after the post it belo
 
 test('makes names that Windows takes', () => {
     assert.equal(TS.folderName('あやめ@心臓🫀 / x: (@me).'), 'あやめ@心臓🫀 _ x_ (@me)');
+});
+
+test('reads a folder as Chrome shows it', () => {
+    const html = `<script>start("C:\\x\\");</script>
+<script>addRow("..","..",1,0,"0 B",1,"");</script>
+<script>addRow("心臓🫀 \\"a\\" (@me)","%E5",1,0,"0 B",1,"1/1/26");</script>
+<script>addRow("a.mp4","a.mp4",0,5,"5 B",1,"1/1/26");</script>`;
+    assert.deepEqual(TS.readListing(html), [{ name: '心臓🫀 "a" (@me)', folder: true }, { name: 'a.mp4', folder: false }]);
+    assert.equal(TS.fileUrl('C:\\Down loads\\a#b%.md'), 'file:///C:/Down%20loads/a%23b%25.md');
+    assert.equal(TS.fileUrl('D://'), 'file:///D:/');
+});
+
+test('finds the folder of an account by its @name only', () => {
+    const folders = ['x (@me_2)', 'フェチ @Me', '@you'];
+    assert.equal(TS.folderFor('me', folders), 'フェチ @Me');
+    assert.equal(TS.folderFor('yo', folders), '');
+});
+
+test('takes posts from a note, but not quoted ones', () => {
+    const posts = read(tweet('2', 'me', 'a', { quoted_status_result: { result: tweet('1', 'you', 'q') } }));
+    assert.deepEqual(TS.noteIds('intro\n' + TS.writeNote(TS.conversations(posts, 'me'))), ['2']);
+});
+
+test('keeps a status, and refuses a broken one', () => {
+    assert.deepEqual(TS.readStatus(TS.writeStatus('me', ['9', '10', '9'])), ['10', '9']);
+    assert.throws(() => TS.readStatus('{}'));
+    assert.throws(() => TS.readStatus('{"posts": ['));
+});
+
+test('searches exact local days, and knows the day of a post', () => {
+    const q = new URL(TS.searchUrl('me', { since: '2025-09-01', until: '2025-10-01' })).searchParams.get('q');
+    const at = (y, m, d) => new Date(y, m - 1, d) / 1000;
+    assert.equal(q, `(from:me) since_time:${at(2025, 9, 1)} until_time:${at(2025, 10, 1)}`);
+    // 2136500462115557596 was made on Dec 25 2026 at 16:32 UTC.
+    assert.equal(TS.dayOfPost('2136500462115557596'), TS.localDay(new Date('2026-12-25T16:32:59Z')));
+});
+
+test('takes any folder to save in', () => {
+    const read = (typed) => TS.readOutput(typed, 'C:/Users/me/Downloads');
+    assert.deepEqual(read('"D:\\My notes\\twitter\\"'), { name: '', path: 'D:/My notes/twitter' });
+    assert.deepEqual(read('D:\\'), { name: '', path: 'D:/' });
+    assert.deepEqual(read('c:\\users\\me\\downloads\\a\\b'), { name: 'a/b', path: '' });
+    assert.deepEqual(read('C:\\Users\\me\\Downloads2'), { name: '', path: 'C:/Users/me/Downloads2' });
+    assert.deepEqual(read('twitter'), { name: 'twitter', path: '' });
+    assert.deepEqual(read(''), { name: 'twitter', path: '' });
+    assert.throws(() => read('C:\\Users\\me\\Downloads'));
 });

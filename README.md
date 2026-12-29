@@ -8,15 +8,20 @@ It reads the data that X loads for the page, not the page's layout, and download
 
 1. Open `chrome://extensions` (or `brave://extensions`) and turn on **Developer mode**.
 2. Click **Load unpacked** and pick this folder. If it is there from before, click its reload button.
-3. Reload any open X tabs. The panel is at the top right, and the toolbar button hides it.
+3. Open its **Details** and turn on **Allow access to file URLs**, so that it can see what you already have.
+4. Reload any open X tabs. The panel is at the top right, and the toolbar button hides it.
 
 Sign in to X first, as search doesn't work without.
 
 ## Use
 
-Open an account's profile. The panel fills in the account, the date it joined and a folder name. Click **Start**.
+Open an account's profile. The panel fills in the account and a folder name. Choose the days in the calendar and click **Start**.
 
-It searches for `(from:account) until:… since:…` under Top, one month at a time from the newest, and scrolls each to its end. Top also gives the posts that the account replied to, which Latest leaves out. With **Open posts to get all replies**, it then opens each post that has more replies than were found.
+- Click the first and the last day, or drag over them. Click the month's name to go to another month or year.
+- **All** is from when the account joined, and **Since newest** from the newest post that you have. A green dot is a day that you have posts of.
+- Days are in your own time zone, like the dates that X shows.
+
+It searches for the posts of the account under Top, one month at a time from the newest, and scrolls each to its end. It gives X exact times, as its `since:` and `until:` go hours past their dates. Top also gives the posts that the account replied to, which Latest leaves out. With **Open posts to get all replies**, it then opens each post that has more replies than were found.
 
 - **Keep the tab visible.** X stops loading in a hidden tab, so the run waits until you are back. A window of its own works well.
 - **Pause, close or restart** whenever you like. The run is kept, and **Resume** works in any X tab.
@@ -29,6 +34,7 @@ It searches for `(from:account) until:… since:…` under Top, one month at a t
 ```
 Downloads/twitter/Name (@account)/
     @account 2025-01-01 to 2025-12-31.md
+    scraped.json
     attachments/
 ```
 
@@ -42,11 +48,25 @@ Text of the post
 
 Photos have their original size and videos the best quality there is. Voice posts are `voice_<post id>.m4a`. Links to YouTube are left out of the text.
 
-## Only what is new
+## What you already have
 
-With **Only what I don't have yet**, a later run saves only new conversations and files, in a note of its own. Notes are never changed or replaced, so your edits are safe.
+The output folder itself is the record of what was saved. Nothing about it is kept in the browser. For each account, the folder with its `@name` in it is read, with all folders inside:
 
-For folders from before this version, open **What I already have** and click **Read a folder**. Its files and posts won't be saved again, and new ones go into a folder of the same name in `Downloads/twitter`. New replies to conversations in those old notes are skipped too.
+- `scraped.json` lists the saved posts. Delete it, and those that aren't in a note either count as new.
+- Notes tell which posts older ones have, so folders from before this version just work. New replies to conversations in those are skipped, as an old note doesn't tell which replies it has.
+- Photos, videos and the rest count as saved if the file is there, in whatever folder.
+
+With **Only what I don't have yet**, a run saves only new conversations and files, in a note of its own. Notes are never changed or replaced, so your edits are safe.
+
+Tweets on X that you have get a green outline. Turn that off under **Options**.
+
+### Saving in another folder
+
+Under **Options**, enter any folder on this PC, such as `D:\Archive\twitter`. What is in the old one stays there, so move it along if you want it to count.
+
+A browser can only save inside of Downloads. For a folder elsewhere, run `link/install.cmd` once, on Windows. It lets the extension start `link/host.ps1`, which makes `twitter-scraper-link` in Downloads lead to your folder and can do nothing else. You can delete that link, and it comes back when needed. Run `install.cmd` again after moving the extension. Folders on a network drive don't work.
+
+To see what is there, the extension needs **Allow access to file URLs**, on its details page in `chrome://extensions`. It reads only the output folder.
 
 `python merger.pyw` joins all notes in the folder it is run from into one.
 
@@ -59,7 +79,10 @@ For folders from before this version, open **What I already have** and click **R
 | `src/note.js` | Writes the note |
 | `src/plan.js` | Dates, addresses, and which posts to open |
 | `src/run.js` | Goes through the pages |
-| `src/background.js` | Downloads, and what was saved before |
-| `src/panel.js` | The panel |
+| `src/background.js` | Downloads, and reads the output folder |
+| `src/shelf.js` | Understands folder listings, notes and `scraped.json` |
+| `link/` | Links a folder outside of Downloads |
+| `src/mark.js` | Outlines the tweets that you have |
+| `src/panel.js`, `src/calendar.js` | The panel |
 
 `node --test tests/all.test.js` runs the tests.
