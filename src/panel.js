@@ -59,6 +59,7 @@
     <details>
       <summary>Options</summary>
       <label class="check"><input type="checkbox" id="mark"><span>Outline tweets on X that I have, and tell how many of their comments</span></label>
+      <label class="check"><input type="checkbox" id="noReposts"><span>Hide reposts on X</span></label>
       <label>Most pages to open a day<input id="pageLimit" type="number" min="1" step="1"></label>
       <label>Folder of this account<input id="folder" autocomplete="off" spellcheck="false"></label>
       <label>Folder to save in<input id="output" autocomplete="off" spellcheck="false" placeholder="D:\\Archive\\twitter"></label>
@@ -242,6 +243,7 @@
         show('box', !ui.small);
         show('open', !!ui.small);
         $('mark').checked = ui.mark !== false;
+        $('noReposts').checked = ui.noReposts === true;
     }
 
     const run = (work) => () => Promise.resolve(work()).catch((e) => problem(e.message));
@@ -257,6 +259,7 @@
     $('forget').onclick = run(() => chrome.storage.local.remove('history'));
     $('retry').onclick = run(() => TS.ask({ type: 'retry' }));
     $('mark').onchange = run(async () => chrome.storage.local.set({ ui: { ...(await read('ui')), mark: $('mark').checked } }));
+    $('noReposts').onchange = run(async () => chrome.storage.local.set({ ui: { ...(await read('ui')), noReposts: $('noReposts').checked } }));
     // Keeps what was typed if it can't be used, so that it can be corrected.
     async function output(typed) {
         let text = '';

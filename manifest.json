@@ -17,7 +17,7 @@
     },
     {
       "matches": ["https://x.com/*", "https://twitter.com/*"],
-      "js": ["src/parse.js", "src/note.js", "src/shelf.js", "src/fix.js", "src/plan.js", "src/pace.js", "src/run.js", "src/calendar.js", "src/panel.js", "src/mark.js"],
+      "js": ["src/parse.js", "src/note.js", "src/shelf.js", "src/fix.js", "src/plan.js", "src/pace.js", "src/run.js", "src/calendar.js", "src/panel.js", "src/mark.js", "src/hide.js"],
       "run_at": "document_start"
     }
   ]

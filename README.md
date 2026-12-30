@@ -89,6 +89,10 @@ An account's replies to its own posts count as comments, so threads work the sam
 
 Turn all this off under **Options**.
 
+### Hiding reposts
+
+Turn on **Hide reposts on X** under **Options** to hide them in every timeline, except on the Reposts tab of a profile. This only changes what you see. Reposts are never saved, with or without it.
+
 ### Saving in another folder
 
 Under **Options**, enter any folder on this PC, such as `D:\Archive\twitter`. What is in the old one stays there, so move it along if you want it to count.
@@ -114,6 +118,7 @@ To see what is there, the extension needs **Allow access to file URLs**, on its 
 | `src/shelf.js` | Understands folder listings, notes and `scraped.json` |
 | `link/` | Links a folder outside of Downloads |
 | `src/mark.js` | Outlines the tweets that you have |
+| `src/hide.js` | Hides reposts |
 | `src/panel.js`, `src/calendar.js` | The panel |
 
 `node --test tests/all.test.js` runs the tests.
