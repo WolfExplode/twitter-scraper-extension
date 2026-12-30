@@ -47,7 +47,7 @@
     <div id="calendar"></div>
     <div class="quick"><button id="month">Whole month</button></div>
     <label class="check"><input type="checkbox" id="threads" checked><span>Open posts to get all replies <span class="dim">(slower)</span></span></label>
-    <label class="check"><input type="checkbox" id="new" checked><span>Only what's missing <span class="dim">(adds missing comments to my notes)</span></span></label>
+    <label class="check"><input type="checkbox" id="new" checked><span>Only what's missing <span class="dim">(adds it to my note, where it belongs)</span></span></label>
     <div class="row"><button class="main" id="start">Start</button><button id="search">Search on X</button></div>
     <p class="bad" id="problem" hidden></p>
     <p class="bad" id="unread" hidden></p>
@@ -180,7 +180,7 @@
         };
         const query = (href) => new URL(href).searchParams.get('q');
         const days = TS.daysOf(location.href);
-        // A search for days of the account has them in the name of its note.
+        // A search for days of the account has them in the history.
         if (days && query(TS.searchUrl(name, span(days))) === query(location.href)) {
             Object.assign(options, { phase: 'search', spans: [span(days)], ...days });
         } else Object.assign(options, { phase: 'page', page: location.href });
@@ -201,8 +201,9 @@
             item.append(what, line('div', [
                 r.conversations ? `${many(r.conversations, 'new conversation')}.` : '',
                 r.added ? `${many(r.added, 'missing post')} added to ${many(r.notes, 'note')}.` : '',
+                r.merged ? `${many(r.merged, 'old note')} merged into one. You can delete ${r.merged === 1 ? 'it' : 'them'}.` : '',
                 r.files ? `${many(r.files, 'file')}.` : '',
-                r.conversations || r.added || r.files ? '' : 'Nothing was missing.',
+                r.conversations || r.added || r.files || r.merged ? '' : 'Nothing was missing.',
                 r.missing ? `${many(r.missing, 'unopened post')} may have more comments on X.` : '',
                 r.unsure ? `${many(r.unsure, 'page')} may have more posts than X loaded.` : ''
             ].filter(Boolean).join(' ')), line('div', `${new Date(r.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}, ${many(r.count, 'post')} found`, 'dim'));

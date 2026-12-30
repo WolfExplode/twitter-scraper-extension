@@ -41,7 +41,7 @@ None of this rules out that X locks or bans an account, as its terms don't allow
 
 ```
 Downloads/twitter/Name (@account)/
-    @account 2025-01-01 to 2025-12-31.md
+    @account.md
     scraped.json
     attachments/
 ```
@@ -54,6 +54,17 @@ Text of the post
 	A reply
 ```
 
+Each account has one note, with the newest conversation first. Every run adds to it: new conversations go above the first one that is older, and new comments below what they answer.
+
+Dated notes from earlier versions, like `@account 2025-01-01 to 2025-12-31.md`, are merged into it at the end of the next run for that account:
+
+- Conversations are sorted by date. The same post is kept once, and a reply that was saved apart goes back below the post it answers, if `scraped.json` tells which that is.
+- The old notes aren't changed or deleted, as an extension can't delete them. `scraped.json` lists them under `merged` and they no longer count, so you can delete them. The run in the history tells when.
+- If two notes have the same post with different text, the one in `@account.md` stays, or else the one with more replies. Look before you delete if you edited them.
+- Notes with any other name, in folders inside, or with your own text above the first post are never merged.
+
+If there is no `@account.md` but only one such other note with posts in the account's folder, that one is used in its place.
+
 Photos have their original size and videos the best quality there is. Voice posts are `voice_<post id>.m4a`. Links to YouTube are left out of the text.
 
 ## What you already have
@@ -64,7 +75,7 @@ The output folder itself is the record of what was saved. Nothing about it is ke
 - Notes tell which posts older ones have, so folders from before this version just work.
 - Photos, videos and the rest count as saved if the file is there, in whatever folder.
 
-With **Only what's missing**, a run saves new conversations in a note of its own, and completes those that you have:
+With **Only what's missing**, a run adds new conversations to the account's note, and completes those that you have:
 
 - It opens posts again that have more comments on X than in your notes, if **Open posts to get all replies** is on. It remembers in `scraped.json` how many X counted, so a post is opened again only once it has new ones.
 - Missing comments are added to the note that has the post, below what they answer. Nothing in a note is ever removed or reworded, so your edits and translations stay. Added comments are in their original language.
@@ -72,9 +83,9 @@ With **Only what's missing**, a run saves new conversations in a note of its own
 
 To complete one post, open it and click **Start**. To complete an account, search for the days and click **Start**. Don't edit a note while a run is saving to it.
 
-A comment counts as there if the note has one of that account and minute, as notes have no links for comments. Text that is wrong or missing within a post isn't repaired. Notes over about 1.4 MB can't be changed, as the browser can't save them.
+A comment counts as there if the note has one of that account and minute, as notes have no links for comments. Text that is wrong or missing within a post isn't repaired.
 
-Turn **Only what's missing** off to write everything in a new note and change none.
+Turn **Only what's missing** off to write everything in a new note, named after the days or the date, and change none.
 
 Tweets on X that you have get an outline, and a line below that tells of their comments:
 
@@ -101,7 +112,7 @@ A browser can only save inside of Downloads. For a folder elsewhere, run `link/i
 
 To see what is there, the extension needs **Allow access to file URLs**, on its details page in `chrome://extensions`. It reads only the output folder.
 
-`python merger.pyw` joins all notes in the folder it is run from into one.
+`python merger.pyw` joins all notes in the folder it is run from into one, whatever their names.
 
 ## Code
 
@@ -112,9 +123,11 @@ To see what is there, the extension needs **Allow access to file URLs**, on its 
 | `src/note.js` | Writes the note |
 | `src/plan.js` | Dates, addresses, and which posts to open |
 | `src/pace.js` | When to wait or stop, to go easy on X |
-| `src/fix.js` | Finds what notes lack, and adds it |
+| `src/fix.js` | Finds what notes lack, and adds it where it belongs |
+| `src/merge.js` | Merges the notes of earlier versions into one |
 | `src/run.js` | Goes through the pages |
 | `src/background.js` | Downloads, and reads the output folder |
+| `src/blob.html`, `src/blob.js` | Hands over notes that are too long to save directly |
 | `src/shelf.js` | Understands folder listings, notes and `scraped.json` |
 | `link/` | Links a folder outside of Downloads |
 | `src/mark.js` | Outlines the tweets that you have |

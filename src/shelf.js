@@ -135,12 +135,19 @@ var TS = globalThis.TS || (globalThis.TS = {});
     // Which post each reply answers, by their ids.
     const readParents = (text) => JSON.parse(text).replyTo || {};
 
-    const writeStatus = (handle, posts, checked = {}, parents = {}) => JSON.stringify({
+    // The old notes that are in the account's note by now, with their lengths, as one that changed counts as new.
+    const readMerged = (text) => JSON.parse(text).merged || {};
+
+    // Ids go up with time.
+    const compareIds = (a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0);
+
+    const writeStatus = (handle, posts, checked = {}, parents = {}, merged = {}) => JSON.stringify({
         account: handle,
         posts: [...new Set(posts)].sort((a, b) => b.length - a.length || (a < b ? 1 : -1)),
         ...(Object.keys(checked).length ? { checked } : {}),
-        ...(Object.keys(parents).length ? { replyTo: parents } : {})
+        ...(Object.keys(parents).length ? { replyTo: parents } : {}),
+        ...(Object.keys(merged).length ? { merged } : {})
     }, null, 1) + '\n';
 
-    Object.assign(TS, { STATUS, fileUrl, readOutput, readListing, noteIds, readBlocks, readNote, gotOf, postKey, folderFor, readStatus, readChecked, readParents, writeStatus });
+    Object.assign(TS, { STATUS, fileUrl, readOutput, readListing, noteIds, readBlocks, readNote, gotOf, postKey, folderFor, readStatus, readChecked, readParents, readMerged, compareIds, nameReplies, writeStatus });
 })();

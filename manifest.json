@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Twitter Scraper",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Saves a Twitter/X account's posts, conversations, photos, videos and voice posts as Obsidian notes.",
-  "minimum_chrome_version": "111",
-  "permissions": ["downloads", "storage", "unlimitedStorage", "nativeMessaging"],
+  "minimum_chrome_version": "116",
+  "permissions": ["downloads", "storage", "unlimitedStorage", "nativeMessaging", "offscreen"],
   "host_permissions": ["https://x.com/*", "https://twitter.com/*", "https://video.twimg.com/*", "file:///*"],
   "background": { "service_worker": "src/background.js" },
   "action": { "default_title": "Show or hide the scraper panel" },

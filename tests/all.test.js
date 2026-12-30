@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-for (const f of ['parse', 'note', 'plan', 'pace', 'shelf', 'fix']) require(`../src/${f}.js`);
+for (const f of ['parse', 'note', 'plan', 'pace', 'shelf', 'fix', 'merge']) require(`../src/${f}.js`);
 const TS = globalThis.TS;
 
 const user = (name) => ({ user_results: { result: { core: { screen_name: name, name }, avatar: { image_url: `https://pbs.twimg.com/profile_images/1/${name}Pic_normal.jpg` } } } });
@@ -256,7 +256,7 @@ test('tells posts of the same minute apart by their text', () => {
     assert.deepEqual(fix(TS.writeNote(TS.conversations([all[0], all[2]], 'me')), all).fixes[0].add, ['2']);
 });
 
-test('puts what no note has in a new note, and files only if a note shows them', () => {
+test('tells what no note has, and files only if a note shows them', () => {
     const all = read(tweet('1', 'me', 'a', {}, { extended_entities: { media: [video] } }), tweet('8', 'me', 'new'), tweet('9', 'me', 'known'));
     const r = fix(TS.writeNote(TS.conversations([all[0]], 'me')).replace('me_mePic', 'me_older'), all, (p) => p.id === '9');
     assert.deepEqual(r.fresh.map((c) => c[0].post.id), ['8']);
@@ -299,4 +299,64 @@ test('reads the days back from the search that it opens', () => {
     assert.deepEqual(TS.daysOf(TS.searchUrl('me', { since: '2026-11-01', until: '2026-12-01' })), { from: '2026-11-01', to: '2026-11-30' });
     assert.equal(TS.daysOf('https://x.com/me'), null);
     assert.equal(TS.daysOf('https://x.com/search?q=from%3Ame'), null);
+});
+
+test('adds new conversations to a note by date, and only once', () => {
+    const all = read(tweet('1', 'me', 'a'), tweet('2', 'me', 'b', { quoted_status_result: { result: tweet('20', 'q', 'quoted') } }), tweet('3', 'you', 'c', {}, re('2')),
+        tweet('4', 'me', 'd'), tweet('5', 'me', 'e'), tweet('6', 'me', 'f'));
+    const list = TS.conversations(all, 'me');
+    const whole = TS.writeNote(list);
+    for (let has = 0; has < 1 << list.length; has++) {
+        const text = TS.writeNote(list.filter((_, i) => has >> i & 1));
+        assert.equal(TS.addNew(text, list), whole, `with ${has}`);
+        assert.equal(TS.addNew(text.replaceAll('\n', '\r\n'), list).replaceAll('\r\n', '\n'), whole);
+    }
+    assert.equal(TS.addNew(whole, list), whole);
+});
+
+test('keeps what was written by hand around new conversations', () => {
+    const list = TS.conversations(read(tweet('1', 'me', 'a'), tweet('2', 'me', 'b'), tweet('3', 'me', 'c'), tweet('4', 'me', 'd')), 'me');
+    const [d, c, b, a] = list.map((x) => TS.writeNote([x]));
+    assert.equal(TS.addNew(`# Mine\r\n${c}\nmy words\n${b}\nthe end`.replace(/\r?\n/g, '\r\n'), list),
+        `# Mine\n\n${d}\n${c}\nmy words\n${b}\nthe end\n\n${a}`.replaceAll('\n', '\r\n'));
+});
+
+test('goes on with the note of the account, or the only one', () => {
+    const note = (file) => ({ file, text: '**@me** [Sep 01 2025 00:01 UTC](https://x.com/i/web/status/1)\na\n' });
+    assert.equal(TS.noteFor('me', []), '@me.md');
+    assert.equal(TS.noteFor('me', [note('b.md'), note('@Me.md')]), '@Me.md');
+    assert.equal(TS.noteFor('me', [note('old.md'), note('more/x.md'), { file: 'ideas.md', text: 'mine' }]), 'old.md');
+    assert.equal(TS.noteFor('me', [note('a.md'), note('b.md')]), '@me.md');
+});
+
+test('joins the notes of earlier runs, and puts split conversations back together', () => {
+    // Ids that tell the time, as real ones do.
+    const at = (i) => 1756684800000 + i * 60e3;
+    const id = (i) => String(BigInt(at(i) - 1288834974657) << 22n);
+    const post = (i, to, more) => tweet(id(i), 'me', `part ${i}`, more, { created_at: new Date(at(i)).toUTCString(), in_reply_to_status_id_str: to && id(to) });
+    for (const top of [{}, { quoted_status_result: { result: tweet('20', 'q', 'quoted') } }]) {
+        const all = read(post(1, 0, top), post(2, 1), post(3, 2, top), post(4, 1), post(5), post(6));
+        const pick = (...is) => TS.writeNote(TS.conversations(all.filter((p) => is.some((i) => id(i) === p.id)), 'me'));
+        const parents = Object.fromEntries(all.filter((p) => p.replyTo).map((p) => [p.id, p.replyTo]));
+        const ids = all.map((p) => p.id);
+        const whole = pick(1, 2, 3, 4, 5, 6);
+        const splits = [[[1, 2, 3, 4], [5], [6]], [[1, 2], [3, 6], [4, 5]], [[3], [2, 3], [1, 5], [4, 6]], [[1, 4, 6], [1, 2, 3, 5]], [[2, 3, 6], [1, 2, 4, 5]]];
+        for (const split of splits) {
+            const notes = split.map((s) => pick(...s));
+            assert.equal(TS.mergeNotes('', notes, ids, parents), whole, JSON.stringify(split));
+            assert.equal(TS.mergeNotes(whole, notes, ids, parents), whole);
+        }
+        assert.equal(TS.mergeNotes(`# Mine\r\n\r\n${pick(5)}\r\nmy words\r\n`.replace(/\r?\n/g, '\r\n'), [pick(1), pick(6)], ids, parents),
+            `# Mine\n\n${pick(6)}\n${pick(5)}\nmy words\n\n${pick(1)}`.replaceAll('\n', '\r\n'));
+    }
+});
+
+test('joins only notes that a run wrote, and each once', () => {
+    const text = '**@me** [Sep 01 2025 00:01 UTC](https://x.com/i/web/status/1)\na\n';
+    const files = ['@me 2025-01-01 to 2025-02-01.md', '@Me 2025-01-01.md', '@me 2025-01-01 (1).md', '@me.md', '@me En.md', 'old/@me 2025-01-01.md', '@me_2 2025-01-01.md'];
+    const names = (merged) => TS.notesToMerge('me', files.map((file) => ({ file, text })), merged).map((n) => files.indexOf(n.file));
+    assert.deepEqual(names({}), [0, 1, 2]);
+    assert.deepEqual(names({ [files[0]]: text.length, [files[1]]: 5 }), [1, 2]);
+    assert.deepEqual(TS.notesToMerge('me', [{ file: files[1], text: `# Mine\n${text}` }], {}), []);
+    assert.deepEqual(TS.readMerged(TS.writeStatus('me', ['1'], {}, {}, { a: 1 })), { a: 1 });
 });

@@ -3,7 +3,7 @@
 // Downloads files a few at a time, and reads the output folder to tell what is there already.
 // Chrome may stop this at any time, so what is still to do is in storage. What was done is only
 // in the folder itself.
-importScripts('plan.js', 'note.js', 'shelf.js', 'fix.js');
+importScripts('plan.js', 'note.js', 'shelf.js', 'fix.js', 'merge.js');
 
 const AT_ONCE = 4;
 const TRIES = 3;
@@ -25,9 +25,15 @@ function dataUrl(bytes, type) {
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return `data:${type};base64,${btoa(s)}`;
 }
-function textUrl(text, type) {
-    const url = dataUrl(new TextEncoder().encode(text), `${type};charset=utf-8`);
-    if (url.length > 2e6) throw new Error('This is too long for the browser to save');
+async function textUrl(text, type) {
+    const full = `${type};charset=utf-8`;
+    const bytes = new TextEncoder().encode(text);
+    if (bytes.length < 1.4e6) return dataUrl(bytes, full);
+    if (!await chrome.offscreen.hasDocument()) {
+        await chrome.offscreen.createDocument({ url: 'src/blob.html', reasons: ['BLOBS'], justification: 'Saves notes that are too long for a data: address' });
+    }
+    const url = await chrome.runtime.sendMessage({ to: 'blob', text, type: full });
+    if (!url) throw new Error('Could not prepare this for saving');
     return url;
 }
 
@@ -103,15 +109,17 @@ async function accountFolders() {
 // unnamed: replies in notes that scraped.json doesn't tell the id of.
 // parents: which post each reply answers.
 // checked: how many replies X counted for a post when its page was read.
-// notes: { file, text } of each.
+// merged: old notes that are in the account's note by now. They are left out of all the rest.
+// notes: { file, text } of each other one.
 async function readAccount(folder) {
     const top = `${await outputFolder()}/${folder}`;
     const files = [];
     const old = new Set();
-    const notes = [];
+    let notes = [];
     let posts = [];
     let checked = {};
     let parents = {};
+    let merged = {};
     const visit = async (path) => {
         await Promise.all((await list(path)).map(async (f) => {
             const at = `${path}/${f.name}`;
@@ -121,16 +129,18 @@ async function readAccount(folder) {
                 posts = TS.readStatus(text);
                 checked = TS.readChecked(text);
                 parents = TS.readParents(text);
+                merged = TS.readMerged(text);
             }
             else if (/\.md$/i.test(f.name)) {
                 const text = await readText(at);
-                for (const id of TS.noteIds(text)) old.add(id);
                 notes.push({ file: at.slice(top.length + 1), text });
             }
             else files.push(f.name);
         }));
     };
     await visit(top);
+    notes = notes.filter((n) => merged[n.file] !== n.text.length);
+    for (const { text } of notes) for (const id of TS.noteIds(text)) old.add(id);
     for (const id of posts) old.delete(id);
     const replies = {};
     const unnamed = new Set();
@@ -143,10 +153,10 @@ async function readAccount(folder) {
             replies[name] = got === null || before === null ? null : got.map((n, i) => Math.max(n, before?.[i] || 0));
         }
     }
-    return { posts, old: [...old], files, replies, unnamed: [...unnamed], checked, parents, notes };
+    return { posts, old: [...old], files, replies, unnamed: [...unnamed], checked, parents, merged, notes };
 }
 
-const nothing = () => ({ posts: [], old: [], files: [], replies: {}, unnamed: [], checked: {}, parents: {}, notes: [] });
+const nothing = () => ({ posts: [], old: [], files: [], replies: {}, unnamed: [], checked: {}, parents: {}, merged: {}, notes: [] });
 
 async function lookAt(folder) {
     return (await accountFolders()).some((f) => f.toLowerCase() === folder.toLowerCase()) ? readAccount(folder) : nothing();
@@ -162,24 +172,39 @@ async function audioUrl(url) {
     return dataUrl(new Uint8Array(await answer.arrayBuffer()), 'audio/mp4');
 }
 
+async function hasNote(folder, file) {
+    if (!(await accountFolders()).some((f) => f.toLowerCase() === folder.toLowerCase())) return false;
+    return (await list(`${await outputFolder()}/${folder}`)).some((f) => f.name.toLowerCase() === file.toLowerCase());
+}
+
 async function begin(item) {
     let url = item.url;
+    let overwrite = !!item.posts;
     if (/\.m4a$/.test(item.file)) url = await audioUrl(item.url);
-    if (item.note) url = textUrl(item.note, 'text/markdown');
+    if (item.note) url = await textUrl(item.note, 'text/markdown');
     // Read again right before writing, so that nothing in it gets lost. If it can't be read, this throws.
     if (item.posts) {
         const there = await lookAt(item.folder);
-        url = textUrl(TS.writeStatus(item.handle, [...there.posts, ...item.posts], { ...there.checked, ...item.checked }, { ...there.parents, ...item.parents }), 'application/json');
+        url = await textUrl(TS.writeStatus(item.handle, [...there.posts, ...item.posts], { ...there.checked, ...item.checked }, { ...there.parents, ...item.parents }, { ...there.merged, ...item.merged }), 'application/json');
     }
     if (item.fix) {
-        const text = await readText(`${await outputFolder()}/${item.folder}/${item.file}`);
+        const { list, add, fresh = [], merge = false } = item.fix;
+        // Only a note that was read is overwritten.
+        overwrite = !(fresh.length || merge) || await hasNote(item.folder, item.file);
+        let text = overwrite ? await readText(`${await outputFolder()}/${item.folder}/${item.file}`) : '';
         if (text.includes('\ufffd')) throw new Error('This note is not in UTF-8, so it was left as it is');
-        url = textUrl(TS.fixNote(text, item.fix.list, new Set(item.fix.add)), 'text/markdown');
+        if (merge) {
+            const there = await lookAt(item.folder);
+            const old = TS.notesToMerge(item.handle, there.notes, there.merged);
+            text = TS.mergeNotes(text, old.map((n) => n.text), there.posts, there.parents);
+            item.merged = Object.fromEntries(old.map((n) => [n.file, n.text.length]));
+        }
+        url = await textUrl(TS.addNew(TS.fixNote(text, list, new Set(add)), fresh), 'text/markdown');
     }
     return chrome.downloads.download({
         url,
         filename: `${await saveName()}/${item.folder}/${item.file}`,
-        conflictAction: item.posts || item.fix ? 'overwrite' : 'uniquify',
+        conflictAction: overwrite ? 'overwrite' : 'uniquify',
         saveAs: false
     });
 }
@@ -201,6 +226,8 @@ async function pump() {
         await write('downloads', d);
     }
     await write('downloads', d);
+    // The long texts are needed until they are saved.
+    if (!d.queue.length && !Object.keys(d.active).length && await chrome.offscreen.hasDocument()) await chrome.offscreen.closeDocument();
 }
 
 async function settle(id, state, error) {
@@ -215,7 +242,7 @@ async function settle(id, state, error) {
         const [folder, rest] = (saved?.filename || '').replace(/\\/g, '/').split(`/${await saveName()}/${item.folder}/`);
         if (rest) await write('downloadsFolder', folder);
         // Only a note that is there makes its posts saved.
-        if (item.noted) d.queue.unshift({ handle: item.handle, folder: item.folder, file: TS.STATUS, posts: item.noted, checked: item.checked, parents: item.parents });
+        if (item.noted) d.queue.unshift({ handle: item.handle, folder: item.folder, file: TS.STATUS, posts: item.noted, checked: item.checked, parents: item.parents, merged: item.merged });
         if (item.posts) await write('savedAt', Date.now());
     } else if (error !== 'USER_CANCELED' && (item.tries || 0) + 1 < TRIES) {
         d.queue.push({ ...item, tries: (item.tries || 0) + 1 });
@@ -246,7 +273,7 @@ const answers = {
     hello: async (_, sender) => sender.tab.id,
 
     // list: conversations. checked: how many replies X counted for the posts whose pages were read.
-    // everything: writes all of them in a new note, also what there is already.
+    // everything: writes all of them in a new note called `name`, also what there is already.
     async save({ handle, folder, name, list, everything, checked = {} }) {
         // Without the link, the browser would make a real folder in its place.
         const { path } = await output();
@@ -255,6 +282,13 @@ const answers = {
         const saved = new Set([...account.posts, ...account.old]);
         const unnamed = new Set(account.unnamed);
         const isKnown = (p) => saved.has(p.id) || unnamed.has(TS.postKey(p.handle, TS.noteTime(p.at)));
+        const old = everything ? [] : TS.notesToMerge(handle, account.notes, account.merged);
+        const file = TS.noteFor(handle, account.notes.filter((n) => !old.includes(n)));
+        if (old.length) {
+            // Plan for the note as it will be.
+            const text = TS.mergeNotes(account.notes.find((n) => n.file === file)?.text || '', old.map((n) => n.text), account.posts, account.parents);
+            account.notes = [{ file, text }, ...account.notes.filter((n) => n.file !== file && !old.includes(n))];
+        }
         const plan = everything ? { fresh: list, there: [], fixes: [], files: [] } : TS.planSave(account.notes, list, handle, isKnown);
         const files = [...new Map([...TS.filesOf(plan.fresh), ...plan.files].map((f) => [f.file, f])).values()];
         const checkedOf = (ids) => Object.fromEntries(ids.filter((id) => id in checked).map((id) => [id, checked[id]]));
@@ -267,12 +301,21 @@ const answers = {
         const fresh = files
             .map((f) => ({ handle, folder, url: f.url, file: `attachments/${f.file}`, name: f.file }))
             .filter((f) => !have.has(f.name) && !coming.some((c) => same(c, f)));
-        if (plan.fresh.length) {
-            const ids = plan.fresh.flat().map(({ post }) => post.id);
+        const added = plan.fixes.reduce((n, f) => n + f.add.length, 0);
+        const notes = plan.fixes.length;
+        const ids = plan.fresh.flat().map(({ post }) => post.id);
+        if (everything && ids.length) {
             d.queue.push({ handle, folder, note: TS.writeNote(plan.fresh), file: name, noted: ids, checked: checkedOf(ids), parents: parentsOf(ids) });
         }
-        for (const { file, list, add, ids } of plan.fixes) {
-            d.queue.push({ handle, folder, file, fix: { list, add }, noted: ids, checked: checkedOf(ids), parents: parentsOf(ids) });
+        if (!everything && (ids.length || old.length)) {
+            let fix = plan.fixes.find((f) => f.file === file);
+            if (!fix) plan.fixes.push(fix = { file, list: [], add: [], ids: [] });
+            fix.fresh = plan.fresh;
+            fix.merge = old.length > 0;
+            fix.ids.push(...ids);
+        }
+        for (const { file, list, add, fresh, merge, ids } of plan.fixes) {
+            d.queue.push({ handle, folder, file, fix: { list, add, fresh, merge }, noted: ids, checked: checkedOf(ids), parents: parentsOf(ids) });
         }
         // Also what was learned of posts that need nothing.
         const news = plan.there.filter((id) => id in checked || answered.has(id) && !(id in account.parents));
@@ -280,7 +323,7 @@ const answers = {
         d.queue.push(...fresh);
         await write('downloads', d);
         await pump();
-        return { conversations: plan.fresh.length, files: fresh.length, added: plan.fixes.reduce((n, f) => n + f.add.length, 0), notes: plan.fixes.length };
+        return { conversations: plan.fresh.length, files: fresh.length, added, notes, merged: old.length };
     },
 
     // Tells the output folder, or changes it to what was typed.

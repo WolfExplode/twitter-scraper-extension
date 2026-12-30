@@ -1,6 +1,6 @@
 'use strict';
 
-// Finds what the notes lack of a conversation, and adds it. It only ever adds lines, so what was edited stays.
+// Finds what the notes lack, and adds it where it belongs. It only ever adds lines, so what was edited stays.
 var TS = globalThis.TS || (globalThis.TS = {});
 
 (() => {
@@ -111,6 +111,44 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return lines.join('\n');
     }
 
+    // Adds whole conversations to the text of a note, each above the first one that is older. Those that are there are left out.
+    function addNew(text, conversations) {
+        const lines = text.split('\n');
+        const blocks = TS.readBlocks(text).map((b) => b.entries[0]).filter((top) => !lines[top.line].startsWith('\t'));
+        const there = new Set(blocks.map((top) => top.id));
+        const list = conversations.filter(([{ post }]) => !there.has(post.id));
+        if (!list.length) return text;
+        if (!text.trim()) return TS.writeNote(list);
+        const cr = lines[0].endsWith('\r') ? '\r' : '';
+        if (lines.at(-1)) {
+            lines[lines.length - 1] += cr;
+            lines.push('');
+        }
+        const end = lines.length - 1;
+        const places = new Map();
+        for (const c of list) {
+            // Ids go up with time, and tell posts of the same minute apart.
+            const line = blocks.find((top) => BigInt(top.id) < BigInt(c[0].post.id))?.line ?? end;
+            places.set(line, [...places.get(line) || [], c]);
+        }
+        // From the end, so that the places stay right.
+        for (const [line, group] of [...places].sort(([a], [b]) => b - a)) {
+            const out = TS.writeNote(group).split('\n').slice(0, -1);
+            if (line && lines[line - 1].trim()) out.unshift('');
+            if (line !== end) out.push('');
+            lines.splice(line, 0, ...out.map((l) => l + cr));
+        }
+        return lines.join('\n');
+    }
+
+    // The note that new conversations go to: the one named after the account, or else the only one that there is.
+    function noteFor(handle, notes) {
+        const name = `@${handle}.md`;
+        const own = notes.find((n) => n.file.toLowerCase() === name.toLowerCase());
+        const others = notes.filter((n) => !n.file.includes('/') && TS.noteIds(n.text).length);
+        return own?.file || (others.length === 1 ? others[0].file : name);
+    }
+
     // Sorts conversations into new ones and those that notes have a part of.
     // fixes: { file, list, add, ids } for each note to change. files: what notes show, to see if any are missing.
     // `isKnown` tells of a post if it was saved, also if no note has it anymore.
@@ -156,5 +194,5 @@ var TS = globalThis.TS || (globalThis.TS = {});
         return !!got && post.replies > got[1] && post.replies > (checked[post.id] ?? -1);
     }
 
-    Object.assign(TS, { planSave, fixNote, lacksReplies });
+    Object.assign(TS, { planSave, fixNote, addNew, noteFor, lacksReplies });
 })();
